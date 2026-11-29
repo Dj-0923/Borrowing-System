@@ -112,6 +112,63 @@ function normalizeConversationText(question) {
     .trim();
 }
 
+function borrowerAppGuideTopic(question) {
+  const normalized = normalizeConversationText(question);
+  const asksForGuidance =
+    /\b(?:where|find|open|access|navigate|go|tap|click|show me|help|guide|explain|meaning|mean|work|works|use|see|edit|update|change|manage|saan|paano|pano|makikita|pupunta|buksan|gamitin|gumagana|ibig sabihin|baguhin|palitan)\b/.test(
+      normalized,
+    ) ||
+    /\bhow (?:do|can|does|to)\b/.test(normalized) ||
+    /\bwhat (?:does|is)\b.{0,30}\b(?:mean|work|tab|screen|page|status)\b/.test(
+      normalized,
+    ) ||
+    /\b(?:tab|screen|page|section)\b/.test(normalized);
+  if (!asksForGuidance) return "";
+
+  if (
+    /\b(?:notification settings|push notifications?|reminders?|preferences)\b/.test(
+      normalized,
+    )
+  ) {
+    return "settings_notifications";
+  }
+  if (/\b(?:account information|account info|account details)\b/.test(normalized)) {
+    return "settings_account";
+  }
+  if (/\b(?:password|passcode)\b/.test(normalized)) return "settings_password";
+  if (/\b(?:log ?out|sign ?out)\b/.test(normalized)) return "settings_logout";
+  if (
+    /\b(?:about|version)\b/.test(normalized) &&
+    /\blendy\b/.test(normalized)
+  ) {
+    return "settings_about";
+  }
+  if (/\b(?:settings?|setting page)\b/.test(normalized)) return "settings";
+
+  if (
+    /\b(?:return verification|report(?:ed|ing)? return|awaiting approval|pending)\b/.test(
+      normalized,
+    )
+  ) {
+    return "loans_pending";
+  }
+  if (/\bapproved\b/.test(normalized)) return "loans_approved";
+  if (/\b(?:borrowed|checked out)\b/.test(normalized)) return "loans_borrowed";
+  if (/\b(?:history|returned|cancelled|canceled)\b/.test(normalized)) {
+    return "loans_history";
+  }
+  if (/\bloans?\b/.test(normalized) && /\b(?:status|requests?)\b/.test(normalized)) {
+    return "loans";
+  }
+  if (/\bloans?\b/.test(normalized)) return "loans";
+  if (/\bprofile\b/.test(normalized)) return "profile";
+  if (/\b(?:home|browse|search bar|filter|category filter)\b/.test(normalized)) {
+    return "home";
+  }
+  if (/\b(?:app|application)\b/.test(normalized)) return "app";
+  return "";
+}
+
 function stripPhrases(text, phrases) {
   let value = ` ${text} `;
   let changed = true;
@@ -251,6 +308,10 @@ function fallbackBorrowerIntent(question, equipment) {
     return { intent: conversational, category: "", itemQuery: "" };
   }
   const normalized = question.toLowerCase();
+  const guideTopic = borrowerAppGuideTopic(normalized);
+  if (guideTopic) {
+    return { intent: "app_guide", guideTopic, category: "", itemQuery: "" };
+  }
   const profileField = borrowerProfileField(normalized);
   if (profileField) {
     return { intent: "my_profile", profileField, category: "", itemQuery: "" };
@@ -896,6 +957,75 @@ function buildItemDetailsAnswer({
     : `Here's what Lendy has recorded for ${matches.length} matching item(s):\n${lines.join("\n")}\nI can only confirm details saved in the inventory.`;
 }
 
+function buildBorrowerAppGuideAnswer(topic, language) {
+  const filipino = language === "filipino";
+  const answers = {
+    app: [
+      "Gamitin ang bottom navigation para pumunta sa Home, Loans, Messages, at Profile. Sa Home ka mag-browse at mag-request ng equipment; sa Loans mo susubaybayan ang request at return. Buksan ang Profile para makita ang account details at pumunta sa Settings gamit ang gear icon.",
+      "Use the bottom navigation to open Home, Loans, Messages, and Profile. Browse and request equipment on Home; track requests and returns in Loans. Open Profile to see your account details and go to Settings with the gear icon.",
+    ],
+    home: [
+      "I-tap ang Home sa bottom navigation. Maghanap gamit ang pangalan, room, o asset code, at gamitin ang category at availability filters. I-tap ang item para makita ang detalye; sa available na item, piliin ang Request at ilagay ang borrow at return dates. Nasa Home din ang Fabii assistant button.",
+      "Tap Home in the bottom navigation. Search by name, room, or asset code and use the category and availability filters. Tap an item for details; for an available item, choose Request and enter the borrow and return dates. The Fabii assistant button is also on Home.",
+    ],
+    loans: [
+      "I-tap ang Loans sa bottom navigation. Pending ang mga request na naghihintay ng Admin; Approved ang mga aprubado na at puwede nang i-check out gamit ang QR scan; Borrowed ang mga na-check out na at may return date; History ang mga rejected, returned, o cancelled na request. Kapag nag-Report Return ka, lilipat ito sa Pending habang hinihintay ang verification ng Admin.",
+      "Tap Loans in the bottom navigation. Pending contains requests waiting for Admin; Approved contains approved requests ready for QR check-out; Borrowed contains checked-out items and their return dates; History contains rejected, returned, or cancelled requests. After you tap Report Return, it moves to Pending while Admin verifies it.",
+    ],
+    loans_pending: [
+      "Sa Loans > Pending makikita ang mga request na naghihintay ng approval ng Admin. Maaari mong i-cancel ang request habang pending pa ito at hindi pa approved. Dito rin mapupunta ang Report Return habang hinihintay ang verification ng Admin; hindi maaaring i-cancel ang return na ipinapa-verify.",
+      "Open Loans > Pending to see requests waiting for Admin approval. You can cancel a request while it is still pending and not approved. A reported return also appears here while Admin verifies it; return-verification entries cannot be cancelled.",
+    ],
+    loans_approved: [
+      "Sa Loans > Approved makikita ang mga request na inaprubahan na ng Admin. Para kunin ang item, i-tap ang Check Out at i-scan ang QR code ng item.",
+      "Open Loans > Approved to see requests Admin has approved. To check out an item, tap Check Out and scan the item's QR code.",
+    ],
+    loans_borrowed: [
+      "Sa Loans > Borrowed makikita ang mga item na na-check out mo at ang expected return date. Kapag ibabalik mo na, i-tap ang Report Return; lilipat ito sa Pending para sa Admin verification. Kung tinanggihan ang return report, lalabas ulit ito sa Borrowed at maaari mong piliin ang Request Return Again.",
+      "Open Loans > Borrowed to see checked-out items and their expected return dates. When returning an item, tap Report Return; it moves to Pending for Admin verification. If the return report is rejected, it appears in Borrowed again with a Request Return Again option.",
+    ],
+    loans_history: [
+      "Sa Loans > History makikita ang mga rejected, returned, at cancelled na request.",
+      "Open Loans > History to see rejected, returned, and cancelled requests.",
+    ],
+    profile: [
+      "I-tap ang Profile sa bottom navigation. Makikita rito ang profile photo, pangalan, email, account information, recent borrowings, at borrowing summary. I-tap ang camera icon sa photo para palitan ito. Para sa Settings, i-tap ang gear icon sa kanang itaas.",
+      "Tap Profile in the bottom navigation. It shows your profile photo, name, email, account information, recent borrowings, and borrowing summary. Tap the camera icon on your photo to change it. To open Settings, tap the gear icon at the top right.",
+    ],
+    settings: [
+      "Mula sa Profile, i-tap ang gear icon sa kanang itaas para buksan ang Settings. Nandoon ang Notification, Account Information, Change Password, About LENDY, at Logout.",
+      "From Profile, tap the gear icon at the top right to open Settings. You can find Notification, Account Information, Change Password, About LENDY, and Logout there.",
+    ],
+    settings_notifications: [
+      "Pumunta sa Profile > gear icon > Settings > Notification. Doon mo mapapalitan ang Request approved / rejected alerts, Returns reminders, at Push notification para sa device. Kung naka-off o walang permission ang device notifications, maaaring hindi lumabas ang push alerts.",
+      "Go to Profile > gear icon > Settings > Notification. There you can change Request approved / rejected alerts, Returns reminders, and Push notification for the device. Device permissions may also need to allow notifications for push alerts to appear.",
+    ],
+    settings_account: [
+      "Pumunta sa Profile > gear icon > Settings > Account Information. Doon puwedeng i-update ang pangalan, gender, email, at college/course; para sa student accounts, kasama rin ang year level at block. I-save ang changes sa form.",
+      "Go to Profile > gear icon > Settings > Account Information. You can update your name, gender, email, and college/course there; student accounts also have year level and block. Save the changes from the form.",
+    ],
+    settings_password: [
+      "Pumunta sa Profile > gear icon > Settings > Change Password. Ilagay ang current password, bagong password na hindi bababa sa 6 na character, at kumpirmahin ito bago mag-update.",
+      "Go to Profile > gear icon > Settings > Change Password. Enter your current password, a new password of at least 6 characters, and confirm it before updating.",
+    ],
+    settings_about: [
+      "Pumunta sa Profile > gear icon > Settings > About LENDY para makita ang impormasyon at version ng app.",
+      "Go to Profile > gear icon > Settings > About LENDY to see information about the app and its version.",
+    ],
+    settings_logout: [
+      "Pumunta sa Profile > gear icon > Settings > Logout. Hihingi muna ang app ng confirmation bago ka i-log out.",
+      "Go to Profile > gear icon > Settings > Logout. The app asks you to confirm before signing you out.",
+    ],
+  };
+  const answer = answers[topic];
+  if (!answer) {
+    return filipino
+      ? "Wala akong gabay para sa bahaging iyan ng app sa ngayon. Matutulungan kita sa Home, Loans, Profile, o Settings."
+      : "I don't have a guide for that part of the app yet. I can help with Home, Loans, Profile, or Settings.";
+  }
+  return answer[filipino ? 0 : 1];
+}
+
 function buildBorrowerAssistantAnswer({
   intent,
   category = "",
@@ -907,6 +1037,7 @@ function buildBorrowerAssistantAnswer({
   personalProfile = {},
   answer = "",
   question = "",
+  guideTopic = "",
   language = "english",
   today = manilaToday(),
 }) {
@@ -928,8 +1059,11 @@ function buildBorrowerAssistantAnswer({
   }
   if (intent === "help") {
     return filipino
-      ? "Matutulungan kitang tingnan ang available na equipment at status ng mga item, ang mga loan at due date mo, at ang mga detalye ng profile mo. Halimbawa: \"Anong camera ang available?\", \"Anong brand ng projector?\" o \"Kailan ang due ng hiniram ko?\""
-      : "I can help you check available equipment and item status, see your loans and due dates, and look up your profile details. For example: \"What cameras are available?\", \"What brand is the projector?\" or \"When are my items due?\"";
+      ? "Matutulungan kitang mag-browse ng equipment, tingnan ang sarili mong loans at due dates, at alamin kung paano gamitin ang Home, bawat tab sa Loans, Profile, at Settings. Halimbawa: \"Saan ko makikita ang Pending?\", \"Paano gumagana ang return verification?\" o \"Paano palitan ang notification settings?\""
+      : "I can help you browse equipment, check your own loans and due dates, and learn how to use Home, each Loans tab, Profile, and Settings. For example: \"Where do I find Pending?\", \"How does return verification work?\" or \"How do I change notification settings?\"";
+  }
+  if (intent === "app_guide") {
+    return buildBorrowerAppGuideAnswer(guideTopic, language);
   }
   if (intent === "item_details") {
     return buildItemDetailsAnswer({

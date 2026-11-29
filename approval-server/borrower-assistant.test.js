@@ -66,6 +66,54 @@ test("thanks followed by a real question keeps the real intent", () => {
   assert.equal(intentOf("thanks, what are my deadlines?"), "my_loan_deadlines");
 });
 
+test("app guidance recognizes Home, each Loans tab, Profile, and Settings", () => {
+  const questions = [
+    ["Where is the Home screen?", "home"],
+    ["Where do I find Pending requests?", "loans_pending"],
+    ["What does Approved mean?", "loans_approved"],
+    ["How does Borrowed work?", "loans_borrowed"],
+    ["Where is the History tab?", "loans_history"],
+    ["Where do I find Profile?", "profile"],
+    ["Saan ko mahahanap ang Profile?", "profile"],
+    ["How do I access Settings?", "settings"],
+    ["How do I change notification settings?", "settings_notifications"],
+    ["Where do I update account info?", "settings_account"],
+    ["How do I change my password?", "settings_password"],
+    ["Where can I find About Lendy?", "settings_about"],
+    ["How do I log out?", "settings_logout"],
+  ];
+  for (const [question, guideTopic] of questions) {
+    assert.deepEqual(
+      fallbackBorrowerIntent(question, equipment),
+      { intent: "app_guide", guideTopic, category: "", itemQuery: "" },
+      question,
+    );
+    const reply = respond(question);
+    assert.ok(reply.answer.length > 0, question);
+    assert.deepEqual(reply.items, [], question);
+  }
+
+  const loansGuide = respond("How do the Loans tabs work?").answer;
+  for (const tab of ["Pending", "Approved", "Borrowed", "History"]) {
+    assert.match(loansGuide, new RegExp(tab));
+  }
+  const notificationGuide = respond(
+    "How do I change notification settings?",
+  ).answer;
+  assert.match(notificationGuide, /Returns reminders/);
+  assert.match(notificationGuide, /Push notification/);
+});
+
+test("app guidance explains return verification in Filipino", () => {
+  const question = "Paano gumagana ang return verification sa Pending?";
+  assert.equal(intentOf(question), "app_guide");
+  const reply = respond(question);
+  assert.match(reply.answer, /Loans > Pending/);
+  assert.match(reply.answer, /verification ng Admin/);
+  assert.match(reply.answer, /hindi maaaring i-cancel/);
+  assert.deepEqual(reply.items, []);
+});
+
 test("farewells are recognized", () => {
   for (const q of ["bye", "goodbye", "paalam", "see you", "ingat po", "bye po"]) {
     assert.equal(intentOf(q), "farewell", q);
@@ -244,6 +292,7 @@ test("loan history phrasing", () => {
   for (const q of ["loan history", "show my history", "ano ang nahiram ko", "mga nirequest ko", "active requests ko"]) {
     assert.equal(intentOf(q), "my_loans", q);
   }
+  assert.equal(intentOf("what are my pending loans"), "my_loans");
 });
 
 test("profile field phrasing without 'ano ang' / 'my'", () => {

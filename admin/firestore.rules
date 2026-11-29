@@ -77,8 +77,8 @@ service cloud.firestore {
           && request.resource.data.status == 'pending'
           && request.resource.data.keys().hasOnly([
             'id', 'borrowerUid', 'equipmentId', 'name', 'borrower', 'start', 'end',
-            'startAt', 'endAt', 'durationType', 'requestGroupId', 'status',
-            'returnedOn', 'updatedAt'
+            'startAt', 'endAt', 'durationType', 'requestGroupId', 'requestedAt',
+            'status', 'returnedOn', 'updatedAt'
           ])
           && request.resource.data.id == loanId
           && request.resource.data.borrowerUid == request.auth.uid
@@ -106,7 +106,9 @@ service cloud.firestore {
               && !('endAt' in request.resource.data))
           )
           && request.resource.data.returnedOn == null
-          && request.resource.data.updatedAt is int);
+          && request.resource.data.updatedAt is int
+          && (!('requestedAt' in request.resource.data)
+            || request.resource.data.requestedAt is int));
       allow update: if isAdmin()
         || (hasCompletedAccount()
           && resource.data.borrowerUid == request.auth.uid

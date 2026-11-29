@@ -3,6 +3,7 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { buildCheckoutChatMessage } = require('./checkout-chat-message');
 
 initializeApp();
 
@@ -134,6 +135,54 @@ async function notifyBorrower({
   await notificationRef.update({ pushSent });
 }
 
+async function postCheckoutSystemMessage(loanId, loan) {
+  const borrowerUid = loan.borrowerUid;
+  if (typeof borrowerUid !== 'string' || !borrowerUid) return;
+
+  const checkedOutAt = Number(loan.checkedOutAt);
+  const text = buildCheckoutChatMessage(loan, checkedOutAt);
+  const chatRef = db.collection('chats').doc(borrowerUid);
+  const messageRef = chatRef.collection('messages').doc(`checkout_${loanId}`);
+  const accountSnapshot = await db.collection('accounts').doc(borrowerUid).get();
+  const account = accountSnapshot.exists ? accountSnapshot.data() : {};
+
+  await db.runTransaction(async (transaction) => {
+    const existingMessage = await transaction.get(messageRef);
+    if (existingMessage.exists) return;
+
+    transaction.create(messageRef, {
+      senderId: 'system',
+      senderName: 'Lendy',
+      senderRole: 'system',
+      text,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    transaction.set(
+      chatRef,
+      {
+        userId: borrowerUid,
+        userName: String(account.name || loan.borrower || 'Borrower').slice(0, 600),
+        userEmail: String(account.email || '').slice(0, 254),
+        lastMessage: text,
+        lastMessageAt: FieldValue.serverTimestamp(),
+        lastSenderId: 'system',
+        lastSenderRole: 'system',
+      },
+      { merge: true },
+    );
+  });
+
+  await notifyBorrower({
+    borrowerUid,
+    notificationId: `${loanId}_checked_out`,
+    title: 'Item checked out',
+    message: text,
+    type: 'checkout',
+    loanId,
+    preferenceKey: 'requestUpdatesEnabled',
+  });
+}
+
 exports.notifyAdminChatReply = onDocumentCreated(
   { document: 'chats/{userId}/messages/{messageId}', region },
   async (event) => {
@@ -158,6 +207,15 @@ exports.notifyLoanStatus = onDocumentUpdated(
     const before = event.data?.before.data();
     const after = event.data?.after.data();
     if (!before || !after) return;
+
+    if (
+      before.status === 'approved' &&
+      after.status === 'approved' &&
+      before.checkedOutAt == null &&
+      after.checkedOutAt != null
+    ) {
+      await postCheckoutSystemMessage(event.params.loanId, after);
+    }
 
     if (
       ['approved', 'return_pending'].includes(before.status) &&

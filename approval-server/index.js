@@ -1179,7 +1179,25 @@ const borrowerAssistantIntents = new Set([
   "my_loan_deadlines",
   "my_loans",
   "my_profile",
+  "app_guide",
   "unknown",
+]);
+
+const borrowerAssistantGuideTopics = new Set([
+  "app",
+  "home",
+  "loans",
+  "loans_pending",
+  "loans_approved",
+  "loans_borrowed",
+  "loans_history",
+  "profile",
+  "settings",
+  "settings_notifications",
+  "settings_account",
+  "settings_password",
+  "settings_about",
+  "settings_logout",
 ]);
 
 const borrowerProfileFields = new Set([
@@ -1246,7 +1264,7 @@ function borrowerCatalogFacts(equipment, activeLoans) {
 async function classifyBorrowerQuestion(question, equipment, activeLoans) {
   const fallback = fallbackBorrowerIntent(question, equipment);
   if (
-    ["greeting", "thanks", "farewell", "help"].includes(fallback.intent) ||
+    ["greeting", "thanks", "farewell", "help", "app_guide"].includes(fallback.intent) ||
     fallback.intent === "my_profile" ||
     fallback.intent === "maintenance_items"
   ) {
@@ -1286,6 +1304,8 @@ async function classifyBorrowerQuestion(question, equipment, activeLoans) {
             "Mandatory inventory-first workflow for every question about an item: inspect the supplied verified inventory facts before deciding the intent or forming any answer; match the item(s) by the category, exact name, tag, or ID stated by the user; then use only fields present in those matched records. The brand property is always included: an empty string means Admin has not entered a brand. Treat name as an item label, never as proof of brand/model/specification. Do not use outside knowledge, guesses, or another item's fields. If the requested field is absent or empty, treat it as not specified.",
             "Use my_profile for questions about the signed-in user's own saved profile and set profileField to the exact field being asked about. Never use or reveal another account.",
             "Use my_loans for questions about the signed-in user's own requests, borrowing history, current loans, or their statuses. Use my_loan_deadlines when specifically asking for due dates. Never infer from or disclose other borrowers' loans.",
+            "Use app_guide for navigation and how-to questions about the mobile Home, Loans, Pending, Approved, Borrowed, History, Profile, and Settings screens. Choose guideTopic from the allowed guide topics and do not invent steps beyond the known Lendy app flows. Use my_loans when the user asks for their own actual loan records rather than where to find them.",
+            `Allowed guideTopic values: ${[...borrowerAssistantGuideTopics].join(", ")}.`,
             "Intent priority: when the user asks for an item's brand (brand/tatak/marka), always use item_details, even if the same question also asks what items you have or uses availability wording such as 'meron kayo?'. This takes priority over available_items and item_question.",
             "Use suggest_item for a need or use case, available_items for availability questions that do not ask for a specific item detail, inventory_list for a list/catalog, item_status for a specific status, and item_question for other questions about the details or properties of Lendy items.",
             "For requests asking which items are in maintenance or under repair, use maintenance_items so the response includes only items whose verified status is In Maintenance. For a named item, use item_status.",
@@ -1314,6 +1334,10 @@ async function classifyBorrowerQuestion(question, equipment, activeLoans) {
                   type: "string",
                   enum: ["", ...borrowerProfileFields],
                 },
+                guideTopic: {
+                  type: "string",
+                  enum: ["", ...borrowerAssistantGuideTopics],
+                },
                 answer: { type: "string", maxLength: 1500 },
                 itemIds: {
                   type: "array",
@@ -1326,6 +1350,7 @@ async function classifyBorrowerQuestion(question, equipment, activeLoans) {
                 "category",
                 "itemQuery",
                 "profileField",
+                "guideTopic",
                 "answer",
                 "itemIds",
               ],
@@ -1390,6 +1415,12 @@ async function classifyBorrowerQuestion(question, equipment, activeLoans) {
     typeof result.itemQuery !== "string" ||
     result.itemQuery.length > 100 ||
     typeof result.profileField !== "string" ||
+    typeof result.guideTopic !== "string" ||
+    (result.guideTopic &&
+      !borrowerAssistantGuideTopics.has(result.guideTopic)) ||
+    (result.intent === "app_guide"
+      ? !borrowerAssistantGuideTopics.has(result.guideTopic)
+      : result.guideTopic !== "") ||
     typeof result.answer !== "string" ||
     result.answer.length > 1500 ||
     !Array.isArray(result.itemIds) ||
@@ -1443,8 +1474,16 @@ async function answerBorrowerAssistant(data, borrowerUid) {
   borrowerAssistantRequests.set(borrowerUid, [...recent, now]);
 
   const profileIntent = fallbackBorrowerIntent(question.trim(), []);
-  if (["greeting", "thanks", "farewell", "help"].includes(profileIntent.intent)) {
-    return buildBorrowerAssistantResponse({ intent: profileIntent.intent, language });
+  if (
+    ["greeting", "thanks", "farewell", "help", "app_guide"].includes(
+      profileIntent.intent,
+    )
+  ) {
+    return buildBorrowerAssistantResponse({
+      intent: profileIntent.intent,
+      guideTopic: profileIntent.guideTopic,
+      language,
+    });
   }
   if (profileIntent.intent === "my_profile") {
     const snapshot = await db.collection("accounts").doc(borrowerUid).get();

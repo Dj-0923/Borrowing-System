@@ -147,7 +147,7 @@
   var chatMessagesUnsubscribe = null;
 
   function isChatUnread(chat) {
-    if (!chat || chat.lastSenderRole !== 'user' ||
+    if (!chat || !['user', 'system'].includes(chat.lastSenderRole) ||
         !chat.lastMessageAt || typeof chat.lastMessageAt.toMillis !== 'function') return false;
     var metadata = chatReadMeta[chat.id];
     var readAt = metadata && metadata.readAt &&
@@ -430,6 +430,18 @@
     var t = today(), out = [];
     db.loans.forEach(function (l) {
       var st = loanStatus(l);
+      if (typeof l.checkedOutAt === 'number') {
+        out.push({
+          id: 'loan-checked-out-' + l.id + '-' + l.checkedOutAt,
+          sev: 1,
+          tone: 'ok',
+          icon: 'check',
+          title: l.name + ' was checked out',
+          body: borrowerName(l) + ' checked it out ' +
+            new Date(l.checkedOutAt).toLocaleString() + '.',
+          action: { label: 'View messages', act: 'nav', view: 'messages' }
+        });
+      }
       if (st === 'return_pending') {
         out.push({ id: 'loan-return-pending-' + l.id, sev: 0, tone: 'warn', icon: 'inbox', title: l.name + ' is waiting for return verification',
           body: borrowerName(l) + ' reported returning it.', action: { label: 'Review', act: 'nav', view: 'return-verification' } });
@@ -1233,6 +1245,7 @@
       var bubbles = state.chatMessages.length
         ? '<div class="flex flex-col gap-3">' + state.chatMessages.map(function (message) {
             var mine = message.senderId === currentUser.uid;
+            var system = message.senderRole === 'system';
             var messageTimestamp = message.createdAt && typeof message.createdAt.toDate === 'function'
               ? message.createdAt.toDate() : null;
             var messageDate = messageTimestamp
@@ -1264,7 +1277,15 @@
               imageContent + textContent +
               (!imageContent && !textContent ? '<p class="text-sm text-muted">Image unavailable</p>' : '') +
               '</div></div>';
-            return dateDivider + (mine
+            if (system) {
+              messageContent = '<div class="flex flex-col items-center mb-1">' +
+                '<p class="mb-1 px-2 text-[10px] text-muted">System · ' + esc(chatTime(message.createdAt)) +
+                '</p><div class="max-w-[85%] rounded-xl bg-tint px-4 py-2.5 text-center text-muted">' +
+                textContent + '</div></div>';
+            }
+            return dateDivider + (system
+              ? '<div class="flex justify-center">' + messageContent + '</div>'
+              : mine
               ? '<div class="flex justify-end">' + messageContent + '</div>'
               : '<div class="flex items-end gap-2">' +
                 userAvatar(selected, 'w-8 h-8', 'text-[10px]') + messageContent + '</div>');

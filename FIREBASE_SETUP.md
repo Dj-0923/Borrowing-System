@@ -58,6 +58,44 @@ loan-related pushes and retries, so the Firebase project can remain on Spark.
    Messages list also provides a three-dot menu to open a user's profile or
    delete that conversation without deleting the user account or loan history.
 
+## Test locally with Firebase Emulator Suite
+
+The local emulators let you test requests and checkout chat messages without
+writing to the production Firebase project. From the repository root, start
+Authentication, Firestore, and Functions:
+
+```powershell
+# Requires Firebase CLI, Node.js 22, and Java 21 or newer.
+firebase emulators:start --only auth,firestore,functions
+```
+
+In a second terminal, seed a disposable test borrower and equipment item:
+
+```powershell
+npm --prefix functions run seed:emulator
+npm --prefix functions run verify:emulator
+```
+
+In another terminal, run the mobile app against the emulators:
+
+```powershell
+Set-Location mobile
+flutter run --dart-define=USE_FIREBASE_EMULATORS=true
+```
+
+On Android Emulator, the app connects through `10.0.2.2`; web and desktop
+targets use `127.0.0.1`. Sign in with `borrower@example.test` and
+`LendyLocal123!`. The seeded equipment is `EQ-LOCAL-CAMERA`.
+
+Submit a request in the app. To test checkout, open the Emulator UI at
+`http://127.0.0.1:4000`, change that loan's `status` from `pending` to
+`approved` in Firestore, then check it out in the app by scanning a QR code
+whose value is `EQ-LOCAL-CAMERA`. The local Functions emulator should add the
+system message to that borrower's chat and create a checkout notification. The
+test verifier checks both and removes its temporary records afterward.
+Emulator data and test credentials are local only; do not reuse them in
+production.
+
 ## Deploy the approval service to Render
 
 The repository includes a Render Blueprint in `render.yaml`.

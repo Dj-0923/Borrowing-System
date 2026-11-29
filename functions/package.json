@@ -7,7 +7,10 @@
   },
   "main": "index.js",
   "scripts": {
-    "lint": "node --check index.js"
+    "lint": "node --check index.js && node --check checkout-chat-message.js && node --check seed-emulator.js && node --check verify-checkout-emulator.js",
+    "test": "node --test checkout-chat-message.test.js",
+    "seed:emulator": "node seed-emulator.js",
+    "verify:emulator": "node verify-checkout-emulator.js"
   },
   "dependencies": {
     "firebase-admin": "^14.5.0",
