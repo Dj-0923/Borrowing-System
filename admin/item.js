@@ -22,7 +22,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   };
-  var LABEL = { available: 'Available', borrowed: 'Borrowed', maintenance: 'Maintenance' };
+  var LABEL = { available: 'Available', reserved: 'Reserve', borrowed: 'Borrowed', maintenance: 'Maintenance' };
   var TAG_PREFIX = { Computers: 'LT', Cameras: 'CM', Tablets: 'TB', Displays: 'PJ', Robotics: 'RB', Audio: 'AU', Other: 'OT' };
 
   var root = document.getElementById('app');
@@ -62,11 +62,14 @@
     loadedLoans = true; render();
   }, function (err) { fatalError = err; render(); });
 
-  function activeLoan() { return loans.find(function (l) { return l.status === 'approved'; }); }
+  function activeLoan() { return loans.find(function (l) { return l.status === 'approved' || l.status === 'return_pending'; }); }
   function status() {
     if (!equipment) return null;
     if (equipment.maintenance) return 'maintenance';
-    return activeLoan() ? 'borrowed' : 'available';
+    var loan = activeLoan();
+    if (!loan) return 'available';
+    if (loan.status === 'return_pending' || loan.checkedOutAt != null) return 'borrowed';
+    return 'reserved';
   }
 
   function render() {
@@ -90,6 +93,8 @@
 
     if (st === 'borrowed') {
       body += '<p class="text-sm text-muted mt-4">This item is on loan right now. It\u2019s due back ' + fmt(al.end) + '.</p>';
+    } else if (st === 'reserved') {
+      body += '<p class="text-sm text-muted mt-4">This item has been reserved and is awaiting checkout.</p>';
     } else if (st === 'maintenance') {
       body += '<p class="text-sm text-muted mt-4">This item is being serviced and isn\u2019t available to borrow right now.</p>';
     } else if (submitted) {

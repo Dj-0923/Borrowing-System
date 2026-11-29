@@ -4,6 +4,9 @@ const { getMessaging } = require('firebase-admin/messaging');
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { buildCheckoutChatMessage } = require('./checkout-chat-message');
+const {
+  buildReservationCancelledMessage,
+} = require('./reservation-cancellation');
 
 initializeApp();
 
@@ -183,6 +186,50 @@ async function postCheckoutSystemMessage(loanId, loan) {
   });
 }
 
+async function postReservationCancelledMessage(loanId, loan) {
+  const borrowerUid = loan.borrowerUid;
+  if (typeof borrowerUid !== 'string' || !borrowerUid) return;
+
+  const text = buildReservationCancelledMessage(loan);
+  const chatRef = db.collection('chats').doc(borrowerUid);
+  const messageRef = chatRef.collection('messages').doc(`reservation_cancelled_${loanId}`);
+
+  await db.runTransaction(async (transaction) => {
+    const existingMessage = await transaction.get(messageRef);
+    if (!existingMessage.exists) {
+      transaction.create(messageRef, {
+        senderId: 'system',
+        senderName: 'Lendy',
+        senderRole: 'system',
+        text,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      transaction.set(
+        chatRef,
+        {
+          userId: borrowerUid,
+          userName: String(loan.borrower || 'Borrower').slice(0, 600),
+          lastMessage: text,
+          lastMessageAt: FieldValue.serverTimestamp(),
+          lastSenderId: 'system',
+          lastSenderRole: 'system',
+        },
+        { merge: true },
+      );
+    }
+  });
+
+  await notifyBorrower({
+    borrowerUid,
+    notificationId: `${loanId}_reservation_cancelled`,
+    title: 'Reservation canceled',
+    message: text,
+    type: 'reservation_cancelled',
+    loanId,
+    preferenceKey: 'requestUpdatesEnabled',
+  });
+}
+
 exports.notifyAdminChatReply = onDocumentCreated(
   { document: 'chats/{userId}/messages/{messageId}', region },
   async (event) => {
@@ -215,6 +262,15 @@ exports.notifyLoanStatus = onDocumentUpdated(
       after.checkedOutAt != null
     ) {
       await postCheckoutSystemMessage(event.params.loanId, after);
+    }
+
+    if (
+      before.status === 'approved' &&
+      after.status === 'cancelled' &&
+      before.checkedOutAt == null
+    ) {
+      await postReservationCancelledMessage(event.params.loanId, after);
+      return;
     }
 
     if (

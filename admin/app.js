@@ -313,9 +313,24 @@
   /* ---------- derived state ---------- */
   var eqById = function (id) { return db.equipment.find(function (e) { return e.id === id; }); };
   var activeLoanFor = function (id) { return db.loans.find(function (l) { return l.equipmentId === id && (l.status === 'approved' || l.status === 'return_pending'); }); };
-  var itemStatus = function (e) { return e.maintenance ? 'maintenance' : activeLoanFor(e.id) ? 'borrowed' : 'available'; };
-  var loanStatus = function (l) { return (l.status === 'approved' && l.end < today()) ? 'overdue' : l.status; };
-  var isCheckout = function (l) { return l.status === 'approved' || l.status === 'return_pending' || l.status === 'returned'; };
+  var itemStatus = function (e) {
+    if (e.maintenance) return 'maintenance';
+    var loan = activeLoanFor(e.id);
+    if (!loan) return 'available';
+    if (loan.status === 'return_pending') return 'borrowed';
+    if (loan.status === 'approved' && loan.checkedOutAt != null) return 'borrowed';
+    return 'reserved';
+  };
+  var loanStatus = function (l) {
+    return ((l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending') && l.end < today()
+      ? 'overdue'
+      : l.status;
+  };
+  var isCheckout = function (l) {
+    return (l.status === 'approved' && l.checkedOutAt != null) ||
+      l.status === 'return_pending' ||
+      l.status === 'returned';
+  };
   var pendingRequests = function () { return db.accountRequests.filter(function (r) { return r.status === 'pending'; }); };
   function loanRequestMembers(loan) {
     if (!loan || !loan.requestGroupId) return loan ? [loan] : [];
@@ -374,26 +389,26 @@
     if (account.status === 'revoked') return 'disabled';
     var mine = loansFor(account);
     if (mine.some(function (l) { return loanStatus(l) === 'overdue'; })) return 'overdue';
-    if (mine.some(function (l) { return l.status === 'approved' || l.status === 'return_pending'; })) return 'borrowing';
+    if (mine.some(function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; })) return 'borrowing';
     return 'active';
   }
   function userSummary(account) {
     var mine = loansFor(account), t = today();
     return {
       loans: mine,
-      itemsOut: mine.filter(function (l) { return l.status === 'approved' || l.status === 'return_pending'; }).length,
+      itemsOut: mine.filter(function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; }).length,
       totalBorrowed: mine.filter(isCheckout).length,
-      dueSoon: mine.filter(function (l) { return (l.status === 'approved' || l.status === 'return_pending') && diffDays(l.end, t) >= 0 && diffDays(l.end, t) <= 2; }).length,
+      dueSoon: mine.filter(function (l) { return ((l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending') && diffDays(l.end, t) >= 0 && diffDays(l.end, t) <= 2; }).length,
       returned: mine.filter(function (l) { return l.status === 'returned'; }).length,
-      currentBorrowed: mine.filter(function (l) { return l.status === 'approved' || l.status === 'return_pending'; }).length
+      currentBorrowed: mine.filter(function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; }).length
     };
   }
 
   function stats() {
-    var s = { total: db.equipment.length, available: 0, borrowed: 0, maintenance: 0, out: 0, pending: 0, returnPending: 0, overdue: 0 };
+    var s = { total: db.equipment.length, available: 0, reserved: 0, borrowed: 0, maintenance: 0, out: 0, pending: 0, returnPending: 0, overdue: 0 };
     db.equipment.forEach(function (e) { s[itemStatus(e)]++; });
     db.loans.forEach(function (l) {
-      if (l.status === 'approved' || l.status === 'return_pending') s.out++;
+      if ((l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending') s.out++;
       if (l.status === 'return_pending') s.returnPending++;
       if (loanStatus(l) === 'overdue') s.overdue++;
     });
@@ -548,11 +563,11 @@
 
   /* ---------- shared template pieces ---------- */
   var LABEL = { approved: 'Approved', overdue: 'Overdue', pending: 'Pending', return_pending: 'Return verification', returned: 'Returned', rejected: 'Rejected',
-    available: 'Available', borrowed: 'Borrowed', maintenance: 'Maintenance', active: 'Active', revoked: 'Revoked',
+    available: 'Available', reserved: 'Reserve', borrowed: 'Borrowed', maintenance: 'Maintenance', active: 'Active', revoked: 'Revoked',
     disabled: 'Disabled', borrowing: 'Borrowing' };
   var pillIcon = function (st) {
     var name = 'clock';
-    if (['approved', 'available', 'active', 'returned'].indexOf(st) !== -1) name = 'check';
+    if (['approved', 'available', 'active', 'returned', 'reserved'].indexOf(st) !== -1) name = 'check';
     else if (['borrowed', 'borrowing'].indexOf(st) !== -1) name = 'shield';
     else if (['overdue', 'maintenance', 'rejected', 'revoked', 'disabled'].indexOf(st) !== -1) name = 'alert';
     else if (st === 'return_pending') name = 'undo';
@@ -1359,7 +1374,7 @@
     var q = state.q.inventory.trim().toLowerCase(), f = state.filter.inventory;
     var categoryFilter = state.filter.inventoryCategory;
     var all = db.equipment;
-    var counts = { all: all.length, available: 0, borrowed: 0, maintenance: 0 };
+    var counts = { all: all.length, available: 0, reserved: 0, borrowed: 0, maintenance: 0 };
     var categories = [], seenCategories = Object.create(null);
     all.forEach(function (e) {
       counts[itemStatus(e)]++;
@@ -1396,6 +1411,8 @@
           var acts, qrBtn = '<button class="btn btn-ghost btn-sm" data-action="qr" data-id="' + e.id + '" aria-label="Print QR label for ' + esc(e.name) + '">' + icon('qr', 'w-3.5 h-3.5') + '</button>';
           if (st === 'borrowed') acts = '<button class="btn btn-ghost btn-sm" data-action="return" data-id="' + al.id + '">' + icon('undo', 'w-3.5 h-3.5') + 'Mark returned</button>' +
             editBtn + qrBtn;
+          else if (st === 'reserved') acts = '<button class="btn btn-ghost btn-sm" data-action="cancel-reservation" data-id="' + al.id + '">' + icon('x', 'w-3.5 h-3.5') + 'Cancel reservation</button>' +
+            editBtn + qrBtn;
           else if (st === 'available') acts = '<button class="btn btn-ghost btn-sm" data-action="maintenance-on" data-id="' + e.id + '">' + icon('wrench', 'w-3.5 h-3.5') + 'Maintenance</button>' +
             editBtn + qrBtn + '<button class="btn btn-ghost btn-sm" data-action="delete-item" data-id="' + e.id + '" aria-label="Remove ' + esc(e.name) + '">' + icon('trash', 'w-3.5 h-3.5') + '</button>';
           else acts = editBtn +
@@ -1423,6 +1440,7 @@
       '<div class="mt-8 flex flex-wrap items-center gap-2">' + searchBox('inventory', 'Search equipment') +
       categorySelect +
       chip('All', counts.all, f === 'all', 'inv-filter', 'all') + chip('Available', counts.available, f === 'available', 'inv-filter', 'available') +
+      chip('Reserve', counts.reserved, f === 'reserved', 'inv-filter', 'reserved') +
       chip('Borrowed', counts.borrowed, f === 'borrowed', 'inv-filter', 'borrowed') + chip('Maintenance', counts.maintenance, f === 'maintenance', 'inv-filter', 'maintenance') +
       '</div><div class="mt-5">' + table + '</div>';
   }
@@ -1921,6 +1939,57 @@
       })
       .catch(fail('Could not mark it returned'));
   }
+  function cancelReservation(id) {
+    var loan = db.loans.find(function (item) { return item.id === id; });
+    if (!loan || loan.status !== 'approved' || loan.checkedOutAt != null) return;
+    var duration = reservationDurationText(loan);
+    var borrowerUid = String(loan.borrowerUid || '');
+    var text = 'Admin canceled your reservation of ' + loan.name + ' for ' + duration +
+      '. The item was not checked out.';
+    var batch = fsdb.batch();
+    batch.update(loansCol.doc(id), {
+      status: 'cancelled',
+      reservationCancelledAt: Date.now(),
+      updatedAt: Date.now()
+    });
+    if (borrowerUid) {
+      var chatRef = fsdb.collection('chats').doc(borrowerUid);
+      batch.set(chatRef, {
+        userId: borrowerUid,
+        userName: borrowerName(loan),
+        lastMessage: text,
+        lastMessageAt: firebase.firestore.FieldValue.serverTimestamp(),
+        lastSenderId: 'system',
+        lastSenderRole: 'system'
+      }, { merge: true });
+      batch.set(chatRef.collection('messages').doc('reservation_cancelled_' + id), {
+        senderId: 'system',
+        senderName: 'Lendy',
+        senderRole: 'system',
+        text: text,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      batch.set(
+        fsdb.collection('accounts').doc(borrowerUid)
+          .collection('notifications').doc(id + '_reservation_cancelled'),
+        {
+          id: id + '_reservation_cancelled',
+          loanId: id,
+          type: 'reservation_cancelled',
+          title: 'Reservation canceled',
+          message: text,
+          isRead: false,
+          pushSent: false,
+          timestamp: firebase.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      );
+    }
+    batch.commit().then(function () {
+      toast(loan.name + ' reservation cancelled.');
+      requestImmediateLoanPush(id);
+    }).catch(fail('Could not cancel the reservation'));
+  }
   function verifyReturn(id) {
     var loan = db.loans.find(function (item) { return item.id === id; });
     if (!loan || loan.status !== 'return_pending') return;
@@ -1949,6 +2018,23 @@
       toast(loan.name + ' return was not verified. The borrower can review the reason and resubmit.');
       requestImmediateLoanPush(id);
     }).catch(fail('Could not reject the return verification'));
+  }
+  function reservationDurationText(loan) {
+    if (loan.durationType === 'hours' && loan.startAt && loan.endAt) {
+      var hours = Math.ceil((Date.parse(loan.endAt) - Date.parse(loan.startAt)) / 3600000);
+      if (Number.isFinite(hours) && hours > 0) {
+        return hours + (hours === 1 ? ' hour' : ' hours');
+      }
+    }
+    if (loan.start && loan.end) {
+      var start = Date.parse(loan.start + 'T00:00:00Z');
+      var end = Date.parse(loan.end + 'T00:00:00Z');
+      var days = Math.floor((end - start) / 86400000) + 1;
+      if (Number.isFinite(days) && days > 0) {
+        return days + (days === 1 ? ' day' : ' days');
+      }
+    }
+    return 'the reserved period';
   }
   function setMaintenance(id, on) {
     var e = eqById(id); if (!e) return;
@@ -2744,6 +2830,7 @@
       case 'hist-filter': state.filter.history = el.dataset.value; render(); break;
       case 'approve': approve(id); break;
       case 'reject': reject(id); break;
+      case 'cancel-reservation': cancelReservation(id); break;
       case 'approve-request': approveRequest(id); break;
       case 'reject-request': rejectRequest(id); break;
       case 'open-account': openModal({ type: 'account', id: id }); break;

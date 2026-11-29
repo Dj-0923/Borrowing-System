@@ -7,6 +7,7 @@
   --side-from: #0d4a40; --side-to: #1d7666;
   --ok-fg: #2b6a1e; --ok-bg: #ccf5b4; --ok-bd: #7ed35a;
   --warn-fg: #b86200; --warn-bg: #fff0cc; --warn-bd: #f2b84b;
+  --reserve-fg: #2463a8; --reserve-bg: #dfeeff; --reserve-bd: #78aee8;
   --bad-fg: #c62828; --bad-bg: #ffe0e0; --bad-bd: #ef7b7b;
   --ret-fg: #5f5f5f; --ret-bg: #e7e6e3; --ret-bd: #9b9a96;
   --shadow: 0 1px 2px rgba(16,32,28,.05), 0 8px 22px -10px rgba(16,32,28,.16);
@@ -24,6 +25,7 @@
     --side-from: #0a3a32; --side-to: #14574b;
     --ok-fg: #a6e58a; --ok-bg: #1b3a17; --ok-bd: #3f7a2f;
     --warn-fg: #f5b551; --warn-bg: #3a2c0e; --warn-bd: #7a5a1c;
+    --reserve-fg: #8bbcf1; --reserve-bg: #142d45; --reserve-bd: #3f719f;
     --bad-fg: #ff9a9a; --bad-bg: #3d1818; --bad-bd: #8a3a3a;
     --ret-fg: #b5b5b0; --ret-bg: #2a2c2b; --ret-bd: #55575a;
     --shadow: 0 1px 2px rgba(0,0,0,.4);
@@ -38,6 +40,7 @@
   --side-from: #0a3a32; --side-to: #14574b;
   --ok-fg: #a6e58a; --ok-bg: #1b3a17; --ok-bd: #3f7a2f;
   --warn-fg: #f5b551; --warn-bg: #3a2c0e; --warn-bd: #7a5a1c;
+  --reserve-fg: #8bbcf1; --reserve-bg: #142d45; --reserve-bd: #3f719f;
   --bad-fg: #ff9a9a; --bad-bg: #3d1818; --bad-bd: #8a3a3a;
   --ret-fg: #b5b5b0; --ret-bg: #2a2c2b; --ret-bd: #55575a;
   --shadow: 0 1px 2px rgba(0,0,0,.4);
@@ -99,10 +102,12 @@ button:disabled { cursor: not-allowed; }
 .pill-icon { width: 16px; height: 16px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: currentColor; flex-shrink: 0; }
 .pill-icon svg { width: 10px; height: 10px; stroke: #fff; }
 .pill-approved .pill-icon, .pill-available .pill-icon, .pill-active .pill-icon, .pill-returned .pill-icon { background: var(--ok-fg); }
+.pill-reserved .pill-icon { background: var(--reserve-fg); }
 .pill-pending .pill-icon, .pill-return_pending .pill-icon, .pill-borrowed .pill-icon, .pill-borrowing .pill-icon { background: var(--warn-fg); }
 .pill-overdue .pill-icon, .pill-maintenance .pill-icon, .pill-rejected .pill-icon, .pill-revoked .pill-icon { background: var(--bad-fg); }
 .pill-disabled .pill-icon { background: var(--ret-fg); }
 .pill-approved, .pill-available, .pill-active { color: var(--ok-fg); background: var(--ok-bg); border-color: var(--ok-bd); }
+.pill-reserved { color: var(--reserve-fg); background: var(--reserve-bg); border-color: var(--reserve-bd); }
 .pill-pending, .pill-return_pending, .pill-borrowed, .pill-borrowing { color: var(--warn-fg); background: var(--warn-bg); border-color: var(--warn-bd); }
 .pill-overdue, .pill-maintenance, .pill-rejected, .pill-revoked { color: var(--bad-fg); background: var(--bad-bg); border-color: var(--bad-bd); }
 .pill-returned, .pill-disabled { color: var(--ret-fg); background: var(--ret-bg); border-color: var(--ret-bd); }
