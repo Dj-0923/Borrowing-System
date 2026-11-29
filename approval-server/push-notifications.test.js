@@ -9,7 +9,7 @@ const source = fs.readFileSync(
   "utf8",
 );
 
-function createContext(now = new Date("2026-11-15T16:00:00.000Z")) {
+function createContext(now = new Date("2026-11-16T00:00:00.000Z")) {
   const properties = new Map();
   properties.getProperty = (key) => properties.get(key) || null;
   properties.setProperty = (key, value) => properties.set(key, String(value));
@@ -30,7 +30,14 @@ function createContext(now = new Date("2026-11-15T16:00:00.000Z")) {
       }),
     },
     Utilities: {
-      formatDate(date, timeZone) {
+      formatDate(date, timeZone, pattern) {
+        if (pattern === "HH") {
+          return new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            hour: "2-digit",
+            hourCycle: "h23",
+          }).format(date).padStart(2, "0");
+        }
         const parts = new Intl.DateTimeFormat("en-CA", {
           timeZone,
           year: "numeric",
@@ -105,6 +112,30 @@ test("deadline scan sends tomorrow, due-today, and overdue reminders once per Ma
   assert.equal(properties.get("LENDY_REMINDER_DATE"), "2026-11-16");
 });
 
+test("day-based reminders wait until 8 AM Manila time", () => {
+  const { context, properties } = createContext(
+    new Date("2026-11-15T16:00:00.000Z"),
+  );
+  const notifications = [];
+  properties.set("LENDY_REMINDER_DATE", "2026-11-15");
+  context.lendyRunQuery_ = () => [
+    firestoreDocument("today", {
+      borrowerUid: "borrower-1",
+      name: "Camera",
+      durationType: "days",
+      end: "2026-11-16",
+    }),
+  ];
+  context.lendyNotifyBorrower_ = (_projectId, notification) => {
+    notifications.push(notification);
+  };
+
+  context.lendyProcessDueReminders_("test", properties);
+
+  assert.equal(notifications.length, 0);
+  assert.equal(properties.get("LENDY_REMINDER_DATE"), "2026-11-15");
+});
+
 test("daily reminders cover hour-based loans and group items into one notification", () => {
   const { context, properties } = createContext();
   properties.set("LENDY_REMINDER_DATE", "2026-11-15");
@@ -168,24 +199,57 @@ test("daily reminders cover hour-based loans and group items into one notificati
     [
       {
         type: "due_today",
-        notificationId: "group_request-1_due_today_2026-11-16",
-        message:
-          "Epson Projector and 3 more items are due today. Please return them on time.",
-      },
-      {
-        type: "due_today",
         notificationId: "day-loan_due_today_2026-11-16",
         message: "Tablet is due today. Please return it on time.",
-      },
-      {
-        type: "overdue",
-        notificationId: "hour-overdue_overdue_2026-11-16",
-        message:
-          "Camera was due 2026-11-15 and is overdue. Please return it as soon as possible.",
       },
     ],
   );
   assert.equal(properties.get("LENDY_REMINDER_DATE"), "2026-11-16");
+});
+
+test("hour-based loans notify at the exact endAt deadline", () => {
+  const { context } = createContext(new Date("2026-11-16T02:00:00.000Z"));
+  const notifications = [];
+  context.lendyRunQuery_ = () => [
+    firestoreDocument("group-1", {
+      borrowerUid: "borrower-1",
+      requestGroupId: "request-1",
+      name: "Epson Projector",
+      durationType: "hours",
+      end: "2026-11-16",
+      endAt: "2026-11-16T10:00:00",
+    }),
+    firestoreDocument("group-2", {
+      borrowerUid: "borrower-1",
+      requestGroupId: "request-1",
+      name: "HDMI Cable",
+      durationType: "hours",
+      end: "2026-11-16",
+      endAt: "2026-11-16T10:00:00",
+    }),
+  ];
+  context.lendyNotifyBorrower_ = (_projectId, notification) => {
+    notifications.push(notification);
+  };
+
+  context.lendyProcessHourlyDueReminders_("test");
+
+  assert.deepEqual(
+    notifications.map(({ type, notificationId, message }) => ({
+      type,
+      notificationId,
+      message,
+    })),
+    [
+      {
+        type: "due_now",
+        notificationId:
+          "group_request-1_due_now_2026-11-16T10:00:00",
+        message:
+          "Epson Projector and HDMI Cable are due now. Please return them immediately.",
+      },
+    ],
+  );
 });
 
 test("loan scan distinguishes request decisions from rejected return reports", () => {

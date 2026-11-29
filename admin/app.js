@@ -632,8 +632,6 @@
   }
 
   /* ---------- views ---------- */
-  var COLS = 'grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_104px]';
-
   function viewDashboard() {
     var s = stats();
     var recent = db.loans.slice().sort(function (a, b) { return b.updatedAt - a.updatedAt; }).slice(0, 5);
@@ -712,13 +710,13 @@
   }
 
   function activityTable(loans) {
-    return '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="min-w-[560px] rounded-2xl border border-line bg-card overflow-hidden">' +
-      '<div class="grid ' + COLS + ' gap-3 px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="text-right">Status</span></div>' +
+    return '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="min-w-[610px] rounded-2xl border border-line bg-card overflow-hidden">' +
+      '<div class="activity-grid px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="text-right">Status</span></div>' +
       loans.map(function (l) {
-        return '<div class="grid ' + COLS + ' gap-3 px-4 py-3.5 items-center text-[13px] border-t border-line">' +
+        return '<div class="activity-grid px-4 py-3.5 text-[13px] border-t border-line">' +
           '<span class="truncate font-medium">' + esc(l.name) + '</span><span class="truncate">' + esc(borrowerName(l)) + '</span>' +
           '<span class="tnum text-muted">' + loanPeriod(l) + '</span>' +
-          '<span class="text-right">' + pill(loanStatus(l)) + '</span></div>';
+          '<span class="activity-status">' + pill(loanStatus(l)) + '</span></div>';
       }).join('') + '</div></div>';
   }
 
@@ -1249,7 +1247,10 @@
               /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(message.imageData)
               ? message.imageData : '';
             var imageContent = imageData
-              ? '<img src="' + esc(imageData) + '" alt="Chat image" class="max-h-64 max-w-full rounded-xl object-contain">'
+              ? '<button type="button" data-action="preview-chat-image" data-id="' + esc(message.id) +
+                '" class="chat-image-preview block max-w-full cursor-zoom-in" aria-label="View image from ' +
+                esc(mine ? 'admin' : selected.name || 'user') + '">' +
+                '<img src="' + esc(imageData) + '" alt="Chat image (select to enlarge)" class="max-h-64 max-w-full rounded-xl object-contain"></button>'
               : '';
             var messageText = typeof message.text === 'string' ? message.text : '';
             var textContent = messageText
@@ -2173,6 +2174,13 @@
       statCard(s.returned, 'Returned', 'ok-fg') + statCard(s.currentBorrowed, 'Borrowed now', 'warn-fg') +
       '</div></div>';
   }
+  function chatImageBody(m) {
+    return '<div class="flex items-center justify-between gap-4 mb-4">' +
+      '<h2 class="font-display font-bold text-lg">Conversation image</h2>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="close-modal" aria-label="Close image">Close</button></div>' +
+      '<div class="chat-image-viewer flex items-center justify-center rounded-xl bg-black/90 p-2">' +
+      '<img src="' + esc(m.imageData) + '" alt="Full-size chat image" class="max-h-[78vh] max-w-full object-contain"></div>';
+  }
   function renderModal() {
     var m = state.modal, root = $('#modal-root');
     if (!m) { root.innerHTML = ''; return; }
@@ -2181,9 +2189,10 @@
       (eqById(m.id) ? addForm(eqById(m.id)) : modalHead('Equipment unavailable') + '<p class="text-sm text-muted mt-3">This item may have been removed from the inventory.</p>') : m.type === 'qr' ? qrBody(m) :
       m.type === 'approve-account' ? approveAccountForm(m) :
       m.type === 'edit-profile' ? editProfileForm() : m.type === 'change-password' ? changePasswordBody() :
-      m.type === 'account' ? accountBody(m) : m.type === 'user-detail' ? userDetailBody(m) : confirmBody(m);
+      m.type === 'account' ? accountBody(m) : m.type === 'user-detail' ? userDetailBody(m) :
+      m.type === 'chat-image' ? chatImageBody(m) : confirmBody(m);
     root.innerHTML = '<div data-action="backdrop" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4" style="padding-bottom:calc(1rem + env(safe-area-inset-bottom,0px))">' +
-      '<div role="dialog" aria-modal="true" class="pop w-full ' + (equipmentModal ? 'max-w-5xl' : m.type === 'edit-profile' ? 'max-w-sm' : 'max-w-md') + ' max-h-full overflow-y-auto rounded-2xl bg-card border border-line p-6 shadow-2xl">' + inner + '</div></div>';
+      '<div role="dialog" aria-modal="true" class="pop w-full ' + (equipmentModal || m.type === 'chat-image' ? 'max-w-5xl' : m.type === 'edit-profile' ? 'max-w-sm' : 'max-w-md') + ' max-h-full overflow-y-auto rounded-2xl bg-card border border-line p-6 shadow-2xl">' + inner + '</div></div>';
     var requestStart = root.querySelector('#f-start');
     var requestEnd = root.querySelector('#f-end');
     if (m.type === 'request' && requestStart && requestEnd) {
@@ -2667,6 +2676,18 @@
         render(); break;
       case 'select-chat':
         selectChatUser(id); break;
+      case 'preview-chat-image':
+        var imageMessage = state.chatMessages.find(function (message) {
+          return message.id === id;
+        });
+        if (imageMessage && typeof imageMessage.imageData === 'string' &&
+            imageMessage.imageData.length <= 600000 &&
+            /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(imageMessage.imageData)) {
+          openModal({ type: 'chat-image', imageData: imageMessage.imageData });
+        } else {
+          toast('This conversation image is unavailable.', 'bad');
+        }
+        break;
       case 'back-chat-list':
         if (chatMessagesUnsubscribe) chatMessagesUnsubscribe();
         chatMessagesUnsubscribe = null;

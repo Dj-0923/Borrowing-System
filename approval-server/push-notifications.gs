@@ -42,6 +42,7 @@ function runLendyNotificationPoller() {
     lendyRetryPendingNotifications_(projectId);
     lendyProcessLoanUpdates_(projectId, properties);
     lendyProcessAdminChatReplies_(projectId, properties);
+    lendyProcessHourlyDueReminders_(projectId);
     lendyProcessDueReminders_(projectId, properties);
   } finally {
     lock.releaseLock();
@@ -161,8 +162,83 @@ function lendyProcessAdminChatReplies_(projectId, properties) {
   properties.setProperty("LENDY_CHAT_CURSOR", scanStartedAt);
 }
 
+function lendyHourlyDueAt_(endAt) {
+  if (typeof endAt !== "string") return null;
+  var local = endAt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/);
+  if (local && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(endAt)) {
+    return Date.UTC(
+      Number(local[1]),
+      Number(local[2]) - 1,
+      Number(local[3]),
+      Number(local[4]) - 8,
+      Number(local[5]),
+      Number(local[6] || "0")
+    );
+  }
+  var parsed = Date.parse(endAt);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function lendyProcessHourlyDueReminders_(projectId) {
+  var now = new Date();
+  var reminders = {};
+  var loans = lendyRunQuery_(projectId, {
+    from: [{ collectionId: "loans" }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: "status" },
+        op: "EQUAL",
+        value: { stringValue: "approved" },
+      },
+    },
+  });
+
+  loans.forEach(function (document) {
+    var loan = lendyDocumentData_(document);
+    var loanId = lendyDocumentId_(document);
+    if (!loanId || !loan.borrowerUid || loan.durationType !== "hours") return;
+    var dueAt = lendyHourlyDueAt_(loan.endAt);
+    if (dueAt === null || now.getTime() < dueAt) return;
+
+    var notificationBase = loan.requestGroupId
+      ? "group_" + loan.requestGroupId
+      : loanId;
+    var notificationId = notificationBase + "_due_now_" + loan.endAt;
+    var reminderKey = loan.borrowerUid + "/" + notificationId;
+    if (!reminders[reminderKey]) {
+      reminders[reminderKey] = {
+        borrowerUid: loan.borrowerUid,
+        notificationId: notificationId,
+        title: "Return due now",
+        loanId: loanId,
+        items: [],
+      };
+    }
+    reminders[reminderKey].items.push(loan);
+  });
+
+  Object.keys(reminders).forEach(function (key) {
+    var reminder = reminders[key];
+    var subject = lendyReminderSubject_(reminder.items);
+    var isPlural = reminder.items.length > 1;
+    lendyNotifyBorrower_(projectId, {
+      borrowerUid: reminder.borrowerUid,
+      notificationId: reminder.notificationId,
+      title: reminder.title,
+      message: subject + (isPlural ? " are" : " is") +
+        " due now. Please return " + (isPlural ? "them" : "it") + " immediately.",
+      type: "due_now",
+      loanId: reminder.loanId,
+      preferenceKey: "returnRemindersEnabled",
+    });
+  });
+}
+
 function lendyProcessDueReminders_(projectId, properties) {
-  var today = lendyDateInManila_(new Date());
+  var now = new Date();
+  if (Number(Utilities.formatDate(now, "Asia/Manila", "HH")) < 8) return;
+
+  var today = lendyDateInManila_(now);
   if (properties.getProperty("LENDY_REMINDER_DATE") === today) return;
 
   var tomorrow = lendyNextDate_(today);
@@ -182,6 +258,7 @@ function lendyProcessDueReminders_(projectId, properties) {
     var loan = lendyDocumentData_(document);
     var loanId = lendyDocumentId_(document);
     if (!loanId || !loan.borrowerUid || typeof loan.end !== "string") return;
+    if (loan.durationType === "hours") return;
 
     var reminderKind;
     var notificationIdSuffix;

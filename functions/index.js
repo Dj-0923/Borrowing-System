@@ -29,6 +29,33 @@ function dateInManila(date) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function hourlyDueTimestamp(endAt) {
+  if (typeof endAt !== 'string') return null;
+  const localMatch = endAt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/);
+  if (localMatch) {
+    const [, year, month, day, hour, minute, second = '0'] = localMatch;
+    return Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour) - 8,
+      Number(minute),
+      Number(second),
+    );
+  }
+  const parsed = Date.parse(endAt);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function manilaHour(date) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Manila',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  return Number(parts.find((part) => part.type === 'hour')?.value || 0);
+}
+
 function itemTitle(loan) {
   return loan.name || 'your requested item';
 }
@@ -191,11 +218,12 @@ exports.notifyLoanStatus = onDocumentUpdated(
 
 exports.sendLoanReminders = onSchedule(
   {
-    schedule: '0 0 * * *',
+    schedule: '*/5 * * * *',
     timeZone: 'Asia/Manila',
     region,
   },
   async () => {
+    const now = new Date();
     const today = dateInManila(new Date());
     const tomorrowDate = new Date(`${today}T00:00:00.000Z`);
     tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
@@ -209,6 +237,22 @@ exports.sendLoanReminders = onSchedule(
       activeLoans.docs.map(async (document) => {
         const loan = document.data();
         if (typeof loan.end !== 'string') return;
+        if (loan.durationType === 'hours') {
+          const dueAt = hourlyDueTimestamp(loan.endAt);
+          if (dueAt === null || now.getTime() < dueAt) return;
+
+          await notifyBorrower({
+            borrowerUid: loan.borrowerUid,
+            notificationId: `${document.id}_due_now_${loan.endAt}`,
+            title: 'Return due now',
+            message: `${itemTitle(loan)} is due now. Please return it immediately.`,
+            type: 'due_now',
+            loanId: document.id,
+            preferenceKey: 'returnRemindersEnabled',
+          });
+          return;
+        }
+        if (manilaHour(now) < 8) return;
 
         if (loan.end === tomorrow) {
           await notifyBorrower({
