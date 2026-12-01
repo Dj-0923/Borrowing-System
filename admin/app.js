@@ -110,6 +110,7 @@
     userplus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     chevronleft: '<path d="m15 18-6-6 6-6"/>',
+    chevronsupdown: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
     key: '<path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
     send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>'
   };
@@ -322,9 +323,10 @@
     return 'reserved';
   };
   var loanStatus = function (l) {
-    return ((l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending') && l.end < today()
+    var checkedOut = l.status === 'approved' && l.checkedOutAt != null;
+    return (checkedOut || l.status === 'return_pending') && l.end < today()
       ? 'overdue'
-      : l.status;
+      : checkedOut ? 'borrowed' : l.status;
   };
   var isCheckout = function (l) {
     return (l.status === 'approved' && l.checkedOutAt != null) ||
@@ -562,7 +564,7 @@
   var pendingConfirm = null;
 
   /* ---------- shared template pieces ---------- */
-  var LABEL = { approved: 'Approved', overdue: 'Overdue', pending: 'Pending', return_pending: 'Return verification', returned: 'Returned', rejected: 'Rejected',
+  var LABEL = { approved: 'Approved', overdue: 'Overdue', pending: 'Pending', return_pending: 'Return verification', returned: 'Returned', rejected: 'Rejected', cancelled: 'Cancelled',
     available: 'Available', reserved: 'Reserve', borrowed: 'Borrowed', maintenance: 'Maintenance', active: 'Active', revoked: 'Revoked',
     disabled: 'Disabled', borrowing: 'Borrowing' };
   var pillIcon = function (st) {
@@ -574,7 +576,10 @@
     return '<span class="pill-icon">' + icon(name, 'w-2.5 h-2.5') + '</span>';
   };
   var pill = function (st) {
-    return '<span class="pill pill-' + st + '">' + pillIcon(st) + LABEL[st] + '</span>';
+    var knownStatus = Object.prototype.hasOwnProperty.call(LABEL, st);
+    var statusClass = knownStatus ? st : 'unknown';
+    var label = knownStatus ? LABEL[st] : 'Unknown status';
+    return '<span class="pill pill-' + statusClass + '">' + pillIcon(st) + label + '</span>';
   };
 
   function pageHeader(title, sub, actions) {
@@ -630,8 +635,8 @@
       'style="background:linear-gradient(180deg,var(--side-from),var(--side-to));padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)" aria-label="Main">' +
       '<div class="px-6 pt-8 pb-6">' +
       '<div class="px-3 flex items-center gap-3">' + logo() +
-      '<span class="font-display font-bold text-[1.6rem] tracking-tight">Lendy</span></div>' +
-      '<div class="mt-6 border-b border-white/20"></div></div>' +
+      '<span class="font-display font-bold text-[1.8rem] tracking-tight">Lendy</span></div>' +
+      '<div class="mt-6"></div></div>' +
       '<nav class="px-5 flex flex-col gap-1.5">' +
       items.map(function (it) {
         return '<button data-action="nav" data-view="' + it[0] + '" class="nav-item" ' + (state.view === it[0] ? 'aria-current="page"' : '') + '>' +
@@ -640,12 +645,13 @@
           '</button>';
       }).join('') + '</nav>' +
       '<div class="mt-auto px-5 pb-6">' +
-      '<button data-action="nav" data-view="profile" class="w-full flex items-center gap-3 rounded-xl px-3.5 py-3 text-left transition ' +
+      '<button data-action="nav" data-view="profile" class="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-left transition ' +
       (state.view === 'profile' ? 'ring-2 ring-inset ring-white/60' : 'hover:bg-white/10') + '" style="background:rgba(255,255,255,.16)">' +
       (p.photo
-        ? '<span class="w-10 h-10 rounded-full overflow-hidden shrink-0"><img src="' + p.photo + '" alt="" class="w-full h-full object-cover"></span>'
-        : '<span class="w-10 h-10 rounded-full bg-white/90 text-emerald-900 font-bold text-sm flex items-center justify-center shrink-0">' + esc(initials(p.name)) + '</span>') +
-      '<div class="min-w-0"><p class="text-sm font-semibold leading-tight truncate">' + esc(p.name) + '</p><p class="text-xs text-white/75 leading-tight mt-0.5">Admin</p></div></button></div></aside>';
+        ? '<span class="w-8 h-8 rounded-full overflow-hidden shrink-0"><img src="' + p.photo + '" alt="" class="w-full h-full object-cover"></span>'
+        : '<span class="w-8 h-8 rounded-full bg-white/90 text-emerald-900 font-bold text-xs flex items-center justify-center shrink-0">' + esc(initials(p.name)) + '</span>') +
+      '<div class="min-w-0 flex-1"><p class="text-xs font-semibold leading-tight truncate">' + esc(p.name) + '</p><p class="text-[10px] text-white/75 leading-tight mt-0.5">Admin</p></div>' +
+      icon('chevronsupdown', 'w-3.5 h-3.5 shrink-0 text-white/75') + '</button></div></aside>';
   }
   function logo() {
   return '<span class="w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-sm">' +

@@ -105,12 +105,12 @@ button:disabled { cursor: not-allowed; }
 .pill-reserved .pill-icon { background: var(--reserve-fg); }
 .pill-pending .pill-icon, .pill-return_pending .pill-icon, .pill-borrowed .pill-icon, .pill-borrowing .pill-icon { background: var(--warn-fg); }
 .pill-overdue .pill-icon, .pill-maintenance .pill-icon, .pill-rejected .pill-icon, .pill-revoked .pill-icon { background: var(--bad-fg); }
-.pill-disabled .pill-icon { background: var(--ret-fg); }
+.pill-disabled .pill-icon, .pill-cancelled .pill-icon { background: var(--ret-fg); }
 .pill-approved, .pill-available, .pill-active { color: var(--ok-fg); background: var(--ok-bg); border-color: var(--ok-bd); }
 .pill-reserved { color: var(--reserve-fg); background: var(--reserve-bg); border-color: var(--reserve-bd); }
 .pill-pending, .pill-return_pending, .pill-borrowed, .pill-borrowing { color: var(--warn-fg); background: var(--warn-bg); border-color: var(--warn-bd); }
 .pill-overdue, .pill-maintenance, .pill-rejected, .pill-revoked { color: var(--bad-fg); background: var(--bad-bg); border-color: var(--bad-bd); }
-.pill-returned, .pill-disabled { color: var(--ret-fg); background: var(--ret-bg); border-color: var(--ret-bd); }
+.pill-returned, .pill-disabled, .pill-cancelled { color: var(--ret-fg); background: var(--ret-bg); border-color: var(--ret-bd); }
 
 /* buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; border-radius: .75rem; padding: .55rem 1rem; font-size: .8125rem; font-weight: 600; line-height: 1.2; transition: background-color .15s, filter .15s, transform .05s; border: 1px solid transparent; }
