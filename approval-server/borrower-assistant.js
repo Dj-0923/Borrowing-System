@@ -2,12 +2,8 @@
 
 const activeLoanStatuses = new Set(["approved", "return_pending"]);
 
-function borrowerAnswerLanguage(question) {
-  return /\b(?:ano|anong|paano|pano|sino|alin|saan|kailan|kelan|ko|ako|akin|mo|mga|pwede|puwede|pwedeng|puwedeng|hiram|hiramin|hihiram|ibalik|kailangan|gusto|hanap|meron|mayroon|yung|dapat|hindi|ba|pangalan|kasarian|edad|po|opo|salamat|maraming|kumusta|kamusta|musta|magandang|humiram|manghiram|paghiram|nahiram|naibalik|tulong|ilan|nasaan|lampas|lagpas)\b/i.test(
-    question,
-  )
-    ? "filipino"
-    : "english";
+function borrowerAnswerLanguage() {
+  return "english";
 }
 
 const GREETING_PHRASES = [
@@ -125,6 +121,9 @@ function borrowerAppGuideTopic(question) {
     /\b(?:tab|screen|page|section)\b/.test(normalized);
   if (!asksForGuidance) return "";
 
+  if (/\b(?:borrowing summary|due soon|total borrowed|current borrowed)\b/.test(normalized)) {
+    return "borrowing_summary";
+  }
   if (
     /\b(?:notification settings|push notifications?|reminders?|preferences)\b/.test(
       normalized,
@@ -151,6 +150,19 @@ function borrowerAppGuideTopic(question) {
     )
   ) {
     return "loans_pending";
+  }
+  if (
+    /\b(?:how (?:do|can|to|should)|paano|pano)\b.{0,30}\b(?:return|ibalik|ibabalik)\b/.test(
+      normalized,
+    )
+  ) {
+    return "loans_borrowed";
+  }
+  if (/\bcancel\w*\b/.test(normalized) && /\b(?:request|loan|hiram)\b/.test(normalized)) {
+    return "loans_pending";
+  }
+  if (/\b(?:check ?-?out|pick ?-?up|kunin)\b/.test(normalized)) {
+    return "loans_approved";
   }
   if (/\bapproved\b/.test(normalized)) return "loans_approved";
   if (/\b(?:borrowed|checked out)\b/.test(normalized)) return "loans_borrowed";
@@ -210,6 +222,209 @@ function manilaToday() {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+// ---------------------------------------------------------------------------
+// Borrowing summary, due-soon, "borrowed today" and other question helpers
+// ---------------------------------------------------------------------------
+
+const LOAN_FILTERS = [
+  "total",
+  "current",
+  "returned",
+  "due_soon",
+  "overdue",
+  "pending",
+  "borrowed_today",
+  "all",
+];
+
+const COUNT_WORDS =
+  /\b(?:how many|how much|number of|count|total|ilan|ilang|bilang)\b/;
+const GUIDANCE_WORDS =
+  /\b(?:where|saan|nasaan|paano|pano|how (?:do|can|does|to)|mean|meaning|ibig sabihin|explain|gumagana|works?)\b/;
+const LIST_WORDS =
+  /\b(?:show|see|view|list|display|which|what|ano|anong|alin|ipakita|tingnan|makita|pakita|silip)\b/;
+const ITEM_NOUNS = /\b(?:items?|gamit|kagamitan|equipment)\b/;
+const BORROW_WORDS =
+  /\b(?:borrow\w*|hiram|hiniram|nahiram|hiramin|humiram|manghiram|checked out)\b/;
+const TODAY_WORDS = /\b(?:today|ngayon|ngayong araw)\b/;
+
+function manilaDateOf(value) {
+  const millis = typeof value?.toMillis === "function"
+    ? value.toMillis()
+    : Number(value);
+  if (!Number.isFinite(millis) || millis <= 0) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(millis));
+}
+
+function daysUntil(end, today) {
+  const valid = (value) =>
+    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!valid(end) || !valid(today)) return null;
+  return Math.round(
+    (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) /
+      86_400_000,
+  );
+}
+
+/**
+ * Mirrors the Profile screen's "Borrowing summary" rules:
+ *  - current  = checked-out or return_pending
+ *  - total    = current + returned
+ *  - overdue  = current loans past their return date
+ */
+function isCurrentlyBorrowed(loan) {
+  return (
+    loan.status === "borrowed" ||
+    loan.status === "return_pending" ||
+    (loan.status === "approved" && loan.checkedOutAt != null)
+  );
+}
+
+function loansForFilter(loans, filter, today = manilaToday()) {
+  const current = loans.filter(isCurrentlyBorrowed);
+  switch (filter) {
+    case "total":
+      return loans.filter(
+        (loan) => isCurrentlyBorrowed(loan) || loan.status === "returned",
+      );
+    case "current":
+      return current;
+    case "returned":
+      return loans.filter((loan) => loan.status === "returned");
+    case "due_soon":
+      return current.filter((loan) => {
+        const days = daysUntil(loan.end, today);
+        return days !== null && days >= 0 && days <= 2;
+      });
+    case "overdue":
+      return current.filter((loan) => isOverdue(loan.end, today));
+    case "pending":
+      return loans.filter((loan) => loan.status === "pending");
+    case "borrowed_today":
+      return loans.filter(
+        (loan) =>
+          (isCurrentlyBorrowed(loan) || loan.status === "returned") &&
+          manilaDateOf(loan.checkedOutAt) === today,
+      );
+    default:
+      return [];
+  }
+}
+
+/**
+ * Decides what a "borrowed ... today" style question needs.
+ *  "choice" - too vague (e.g. "borrowed items today"): ask the borrower.
+ *  "see"    - wants to see what they already borrowed today.
+ *  "borrow" - wants to borrow something today.
+ */
+function borrowedTodayIntent(normalized) {
+  if (!TODAY_WORDS.test(normalized) || !BORROW_WORDS.test(normalized)) return "";
+  if (/\b(?:where|saan|nasaan|how do|how can|how to|paano|pano)\b/.test(normalized)) {
+    return "";
+  }
+  const wantsToSee =
+    (/\b(?:see|show|view|list|display|check|ipakita|tingnan|makita|silip)\b/.test(
+      normalized,
+    ) &&
+      /\b(?:borrowed|checked out|nahiram|hiniram)\b/.test(normalized)) ||
+    /\b(?:i borrowed|i have borrowed|have i borrowed|did i borrow|my borrowed|my borrowing|nahiram ko|hiniram ko)\b/.test(
+      normalized,
+    );
+  if (wantsToSee) return "see";
+  const wantsToBorrow =
+    /\b(?:wanna|want to|wants to|would like to|like to|gusto|nais|balak|can i|may i|could i|pwede|puwede|available)\b/.test(
+      normalized,
+    );
+  if (wantsToBorrow) return "borrow";
+  return "choice";
+}
+
+/** Classifies the borrower's own summary / count / list questions. */
+function myLoanQuery(normalized) {
+  if (
+    GUIDANCE_WORDS.test(normalized) &&
+    !/\bhow (?:many|much)\b/.test(normalized)
+  ) {
+    return null;
+  }
+  if (/\bborrowing summary\b|\bmy (?:borrowing )?(?:stats|statistics)\b/.test(normalized)) {
+    return { intent: "my_borrowing_summary", loanFilter: "all" };
+  }
+  const counting = COUNT_WORDS.test(normalized);
+  let metric = "";
+  if (/\bdue soon\b|\bmalapit nang ibalik\b/.test(normalized)) metric = "due_soon";
+  else if (/\boverdue\b|\bpast due\b|\blampas\b|\blagpas\b/.test(normalized)) {
+    metric = "overdue";
+  } else if (
+    /\b(?:returned|naibalik|nabalik|did i return|have i returned)\b/.test(normalized)
+  ) {
+    metric = "returned";
+  } else if (
+    /\b(?:currently|current|kasalukuyan|hawak|active)\b/.test(normalized) &&
+    (BORROW_WORDS.test(normalized) || ITEM_NOUNS.test(normalized))
+  ) {
+    metric = "current";
+  } else if (/\bpending\b/.test(normalized) && counting) {
+    metric = "pending";
+  } else if (
+    /\b(?:borrowed|nahiram|hiniram|did i borrow|have i borrow)\b/.test(normalized) &&
+    !/\b(?:available|in stock|maintenance|repair|inventory)\b/.test(normalized) &&
+    !/\b(?:can i|may i|could i|pwede|puwede)\b/.test(normalized)
+  ) {
+    metric = "total";
+  }
+  if (!metric) return null;
+  if (counting) return { intent: "my_borrowing_summary", loanFilter: metric };
+  const listable = ["due_soon", "current", "returned", "overdue"];
+  if (!listable.includes(metric)) return null;
+  if (metric === "due_soon") {
+    return { intent: "my_loan_items", loanFilter: metric };
+  }
+  if (LIST_WORDS.test(normalized) && (ITEM_NOUNS.test(normalized) || metric === "current")) {
+    return { intent: "my_loan_items", loanFilter: metric };
+  }
+  return null;
+}
+
+function inventoryCountKind(normalized) {
+  if (/\b(?:maintenance|under repair|being repaired|for repair)\b/.test(normalized)) {
+    return "maintenance";
+  }
+  if (/\b(?:available|in stock|pwede|puwede)\b/.test(normalized)) return "available";
+  return "total";
+}
+
+function borrowRulesQuestion(normalized) {
+  return (
+    /\bhow long\b.{0,25}\b(?:can|may|could|should|must)\b.{0,25}\b(?:borrow|keep|use|hiram)\w*\b/.test(
+      normalized,
+    ) ||
+    /\b(?:borrowing|loan|borrow) (?:period|duration|limit|rules?|policy)\b/.test(normalized) ||
+    /\bmax(?:imum)?\b.{0,25}\b(?:days?|period|duration|borrow\w*)\b/.test(normalized) ||
+    /\bhow many days\b.{0,25}\b(?:borrow|keep|loan)\w*\b/.test(normalized) ||
+    /\b(?:gaano katagal|ilang araw)\b.{0,30}\b(?:hiram|humiram|puwede|pwede|maaari)\w*\b/.test(
+      normalized,
+    )
+  );
+}
+
+function timeLeftQuestion(normalized) {
+  return /\bhow long\b.{0,30}\b(?:until|before|left|remaining|do i have|is due|to return)\b|\b(?:time|days?) left\b|\bhow many days\b.{0,20}\b(?:left|until|before)\b|\b(?:gaano katagal|ilang araw)\b.{0,30}\b(?:na lang|natitira|pa|bago)\b/.test(
+    normalized,
+  );
+}
+
+function categoriesQuestion(normalized) {
+  return /\b(?:what|which|ano|anong|alin)\b.{0,25}\b(?:categories|category|kinds?|types?|klase|uri)\b/.test(
+    normalized,
+  );
 }
 
 function itemDetailField(question) {
@@ -308,6 +523,21 @@ function fallbackBorrowerIntent(question, equipment) {
     return { intent: conversational, category: "", itemQuery: "" };
   }
   const normalized = question.toLowerCase();
+  const plain = normalizeConversationText(question);
+  const borrowedToday = borrowedTodayIntent(plain);
+  if (borrowedToday === "choice") {
+    return { intent: "borrowed_today_choice", category: "", itemQuery: "" };
+  }
+  if (borrowedToday === "see") {
+    return {
+      intent: "my_loan_items",
+      loanFilter: "borrowed_today",
+      category: "",
+      itemQuery: "",
+    };
+  }
+  const loanQuery = myLoanQuery(plain);
+  if (loanQuery) return { ...loanQuery, category: "", itemQuery: "" };
   const guideTopic = borrowerAppGuideTopic(normalized);
   if (guideTopic) {
     return { intent: "app_guide", guideTopic, category: "", itemQuery: "" };
@@ -337,7 +567,59 @@ function fallbackBorrowerIntent(question, equipment) {
     mentionedBrand ||
     (mentionedCategory ? "" : detailQuery);
 
+  if (borrowedToday === "borrow") {
+    return {
+      intent: "available_items",
+      category: mentionedCategory,
+      itemQuery: "",
+    };
+  }
   if (
+    COUNT_WORDS.test(plain) &&
+    /\b(?:can|may|could) i (?:borrow|request|get)\b|\b(?:pwede|puwede)\b.{0,25}\b(?:hiramin|humiram|manghiram)\b/.test(
+      plain,
+    )
+  ) {
+    return {
+      intent: "available_items",
+      category: mentionedCategory,
+      itemQuery: mentionedBrand || "",
+    };
+  }
+  if (borrowRulesQuestion(plain)) {
+    return { intent: "borrow_rules", category: "", itemQuery: "" };
+  }
+  if (categoriesQuestion(plain) && /\b(?:equipment|items?|gamit|kagamitan|inventory|have|meron|mayroon)\b/.test(plain)) {
+    return { intent: "inventory_categories", category: "", itemQuery: "" };
+  }
+  if (
+    /\b(?:where|saan|nasaan|location|lokasyon|matatagpuan|makikita|nakalagay|nakalagay)\b/.test(
+      plain,
+    ) &&
+    (mentionedItem || mentionedCategory || mentionedBrand)
+  ) {
+    return {
+      intent: "item_location",
+      category: mentionedCategory,
+      itemQuery: mentionedItem?.name || mentionedBrand || "",
+    };
+  }
+  if (
+    COUNT_WORDS.test(plain) &&
+    inventoryCountKind(plain) === "total" &&
+    (mentionedCategory ||
+      mentionedBrand ||
+      /\b(?:items?|equipment|inventory|gamit|kagamitan)\b/.test(plain)) &&
+    !/\b(?:my|mine|ko|i|me)\b/.test(plain)
+  ) {
+    return {
+      intent: "inventory_count",
+      category: mentionedCategory,
+      itemQuery: mentionedBrand || "",
+    };
+  }
+  if (
+    timeLeftQuestion(plain) ||
     /\b(deadlines?|due dates?|return dates?|when .* due)\b|\b(?:kailan|kelan)\b.{0,40}\b(?:due|deadline|ibalik\w*|ibabalik|return)\b|\boverdue\b|\bpast due\b|\blampas\b|\blagpas\b|\bhanggang kailan\b|\bwhen\b.{0,20}\b(?:do|should|must|can|will|am) i\b.{0,25}\b(?:return|give back|bring back)\b/.test(
       normalized,
     )
@@ -992,6 +1274,10 @@ function buildBorrowerAppGuideAnswer(topic, language) {
       "I-tap ang Profile sa bottom navigation. Makikita rito ang profile photo, pangalan, email, account information, recent borrowings, at borrowing summary. I-tap ang camera icon sa photo para palitan ito. Para sa Settings, i-tap ang gear icon sa kanang itaas.",
       "Tap Profile in the bottom navigation. It shows your profile photo, name, email, account information, recent borrowings, and borrowing summary. Tap the camera icon on your photo to change it. To open Settings, tap the gear icon at the top right.",
     ],
+    borrowing_summary: [
+      "Nasa Profile > Borrowing summary ang apat na bilang: Total borrowed (mga na-check out na o naibalik), Overdue (mga item na lampas na sa return date o time), Returned (naibalik na), at Current borrowed (mga na-check out o naghihintay ng return verification). Puwede mo rin akong tanungin ng \"ilan ang overdue kong item?\"",
+      "Open Profile > Borrowing summary to see four counts: Total borrowed (checked-out or returned items), Overdue (items past their return date or time), Returned, and Current borrowed (items checked out or awaiting return verification). You can also ask me \"how many overdue items do I have?\"",
+    ],
     settings: [
       "Mula sa Profile, i-tap ang gear icon sa kanang itaas para buksan ang Settings. Nandoon ang Notification, Account Information, Change Password, About LENDY, at Logout.",
       "From Profile, tap the gear icon at the top right to open Settings. You can find Notification, Account Information, Change Password, About LENDY, and Logout there.",
@@ -1026,6 +1312,285 @@ function buildBorrowerAppGuideAnswer(topic, language) {
   return answer[filipino ? 0 : 1];
 }
 
+function plural(count, singular, pluralForm) {
+  return count === 1 ? singular : pluralForm || `${singular}s`;
+}
+
+function buildLoanSummaryAnswer({ loanFilter, personalLoans, language, today }) {
+  const filipino = language === "filipino";
+  const count = (filter) => loansForFilter(personalLoans, filter, today).length;
+  if (loanFilter === "all") {
+    const lines = filipino
+      ? [
+          `Total borrowed: ${count("total")}`,
+          `Overdue: ${count("overdue")}`,
+          `Returned: ${count("returned")}`,
+          `Current borrowed: ${count("current")}`,
+        ]
+      : [
+          `Total borrowed: ${count("total")}`,
+          `Overdue: ${count("overdue")}`,
+          `Returned: ${count("returned")}`,
+          `Current borrowed: ${count("current")}`,
+        ];
+    return `${filipino ? "Ito ang Borrowing summary mo:" : "Here is your borrowing summary:"}\n${lines.join("\n")}`;
+  }
+  const total = count("total");
+  const current = count("current");
+  const returned = count("returned");
+  const dueSoon = count("due_soon");
+  const overdue = count("overdue");
+  const pending = count("pending");
+  switch (loanFilter) {
+    case "due_soon":
+      if (dueSoon === 0) {
+        return filipino
+          ? "Wala kang item na due soon ngayon (due ngayong araw o sa susunod na 2 araw)."
+          : "You have no items due soon (due today or within the next 2 days).";
+      }
+      return filipino
+        ? `${dueSoon} item ang due soon mo (due ngayong araw o sa susunod na 2 araw).`
+        : `You have ${dueSoon} ${plural(dueSoon, "item")} due soon (due today or within the next 2 days).`;
+    case "returned":
+      return filipino
+        ? `${returned} item na ang naibalik mo.`
+        : `You have returned ${returned} ${plural(returned, "item")}.`;
+    case "current":
+      return filipino
+        ? `${current} item ang kasalukuyan mong hawak (current borrowed).`
+        : `You currently have ${current} borrowed ${plural(current, "item")}.`;
+    case "overdue":
+      if (overdue === 0) {
+        return filipino
+          ? "Wala kang lampas na sa due date."
+          : "You have no overdue items.";
+      }
+      return filipino
+        ? `${overdue} item ang lampas na sa due date.`
+        : `You have ${overdue} overdue ${plural(overdue, "item")}.`;
+    case "pending":
+      return filipino
+        ? `${pending} request mo ang naghihintay pa ng approval ng Admin.`
+        : `You have ${pending} pending ${plural(pending, "request")} waiting for Admin approval.`;
+    default:
+      return filipino
+        ? `Ang total borrowed mo ay ${total} (${current} ang current borrowed at ${returned} ang naibalik na).`
+        : `Your total borrowed is ${total}: ${current} currently borrowed and ${returned} returned.`;
+  }
+}
+
+function buildLoanItemsAnswer({ loanFilter, personalLoans, language, today }) {
+  const filipino = language === "filipino";
+  const loans = loansForFilter(personalLoans, loanFilter, today);
+  if (loanFilter === "borrowed_today") {
+    if (loans.length > 0) {
+      return filipino
+        ? `${loans.length} item ang nahiram mo ngayong araw:`
+        : `You borrowed ${loans.length} ${plural(loans.length, "item")} today:`;
+    }
+    const approvedForToday = personalLoans.filter(
+      (loan) =>
+        loan.status === "approved" && !loan.checkedOutAt && loan.start === today,
+    );
+    if (approvedForToday.length > 0) {
+      return filipino
+        ? `Wala ka pang nakukuhang item ngayong araw, pero may ${approvedForToday.length} approved request kang nakatakda ngayon. I-check out ito sa Loans > Approved gamit ang QR scan.`
+        : `You haven't checked out anything today, but you have ${approvedForToday.length} approved ${plural(approvedForToday.length, "request")} scheduled for today. Check ${approvedForToday.length === 1 ? "it" : "them"} out in Loans > Approved with the QR scan.`;
+    }
+    return filipino
+      ? "Wala ka pang nahihiram na item ngayong araw. Gusto mo bang humiram?"
+      : "You haven't borrowed any item today. Want to borrow one?";
+  }
+  const labels = {
+    due_soon: ["due soon", "due soon"],
+    current: ["currently borrowed", "kasalukuyang hawak"],
+    returned: ["returned", "naibalik"],
+    overdue: ["overdue", "lampas na sa due date"],
+  };
+  const [english, tagalog] = labels[loanFilter] || ["matching", "tumutugma"];
+  if (loans.length === 0) {
+    return filipino
+      ? `Walang ${tagalog} na item sa account mo ngayon.`
+      : `You have no ${english} items right now.`;
+  }
+  const shown = Math.min(loans.length, 20);
+  const showsDueDate = loanFilter !== "returned";
+  return filipino
+    ? `Ito ang ${shown} ${tagalog} na item mo${loans.length > shown ? " (unang 20)" : ""}.${showsDueDate ? " Nakasulat sa bawat card ang return date." : ""}`
+    : `Here ${shown === 1 ? "is" : "are"} your ${shown} ${english} ${plural(shown, "item")}${loans.length > shown ? " (first 20)" : ""}.${showsDueDate ? " Each card shows its return date." : ""}`;
+}
+
+function buildBorrowRulesAnswer(language) {
+  return language === "filipino"
+    ? "Ang daily request ay puwedeng umabot ng hanggang 14 na araw mula borrow date hanggang return date. Ang hourly request naman ay dapat magsimula at matapos sa iisang petsa, at mas huli ang return time kaysa borrow time. Ibalik ang item sa o bago ang return date na pinili mo, at i-tap ang Report Return sa Loans > Borrowed."
+    : "A daily request can run up to 14 days, from the borrow date to the return date. An hourly request must start and end on the same date, with the return time after the borrow time. Return the item on or before the return date you chose, and tap Report Return in Loans > Borrowed.";
+}
+
+function buildItemLocationAnswer({ category, itemQuery, equipment, language }) {
+  const filipino = language === "filipino";
+  const matches = matchingItems(equipment, category, itemQuery).slice(0, 8);
+  if (matches.length === 0) {
+    return filipino
+      ? "Walang item na tumutugma sa tanong mo sa Lendy inventory."
+      : "I couldn't find a matching item in the Lendy inventory.";
+  }
+  if (matches.length === 1) {
+    const item = matches[0];
+    const name = item.name || "Unnamed item";
+    return item.location
+      ? filipino
+        ? `Ang ${name} ay nasa ${item.location}.`
+        : `${name} is located at ${item.location}.`
+      : filipino
+        ? `Walang naka-save na location para sa ${name}.`
+        : `No location is saved for ${name}.`;
+  }
+  const lines = matches.map(
+    (item) =>
+      `${item.name || "Unnamed item"} — ${item.location || (filipino ? "walang naka-save na location" : "no location saved")}`,
+  );
+  return `${filipino ? "Ito ang mga location ng mga tumutugmang item:" : "Here is where the matching items are:"}\n${lines.join("\n")}`;
+}
+
+function buildInventoryCountAnswer({
+  category,
+  itemQuery,
+  equipment,
+  activeLoans,
+  language,
+}) {
+  const filipino = language === "filipino";
+  const matches = matchingItems(equipment, category, itemQuery);
+  const available = availableItems(equipment, activeLoans, category, itemQuery).length;
+  const subject = category || itemQuery;
+  if (matches.length === 0) {
+    return filipino
+      ? "Walang tumutugmang item sa Lendy inventory."
+      : "I couldn't find any matching items in the Lendy inventory.";
+  }
+  return filipino
+    ? `May ${matches.length} item${subject ? ` na "${subject}"` : ""} sa Lendy inventory, at ${available} dito ang available ngayon.`
+    : `There ${matches.length === 1 ? "is" : "are"} ${matches.length} ${plural(matches.length, "item")}${subject ? ` matching "${subject}"` : ""} in the Lendy inventory, and ${available} ${available === 1 ? "is" : "are"} available right now.`;
+}
+
+function inventoryCategorySummary(equipment, activeLoans) {
+  const byCategory = new Map();
+  for (const item of equipment) {
+    const category = typeof item.category === "string" ? item.category.trim() : "";
+    if (!category) continue;
+    const entry = byCategory.get(category) || { category, total: 0, available: 0 };
+    entry.total += 1;
+    if (itemStatus(item, activeLoans) === "Available") entry.available += 1;
+    byCategory.set(category, entry);
+  }
+  return [...byCategory.values()].sort((a, b) => a.category.localeCompare(b.category));
+}
+
+function buildInventoryCategoriesAnswer({ equipment, activeLoans, language }) {
+  const filipino = language === "filipino";
+  const categories = inventoryCategorySummary(equipment, activeLoans);
+  if (categories.length === 0) {
+    return filipino
+      ? "Wala pang category sa Lendy inventory."
+      : "There are no equipment categories in Lendy yet.";
+  }
+  const lines = categories.map((entry) =>
+    filipino
+      ? `${entry.category} — ${entry.total} item (${entry.available} available)`
+      : `${entry.category} — ${entry.total} ${plural(entry.total, "item")} (${entry.available} available)`,
+  );
+  return `${filipino ? "Ito ang mga kategorya ng equipment sa Lendy:" : "These are the equipment categories in Lendy:"}\n${lines.join("\n")}`;
+}
+
+function buildBorrowedTodayChoiceAnswer(language) {
+  return language === "filipino"
+    ? "Para masagot kita nang tama, ano ang gusto mo?"
+    : "To give you the right answer, what would you like to do?";
+}
+
+/** Tappable follow-up choices; each choice's question is sent back as typed. */
+function buildBorrowerChoices(input) {
+  const filipino = input.language === "filipino";
+  const today = input.today || manilaToday();
+  const loans = input.personalLoans || [];
+  const choices = [];
+  const add = (english, tagalog) =>
+    choices.push({ label: filipino ? tagalog : english, question: filipino ? tagalog : english });
+  if (input.intent === "borrowed_today_choice") {
+    add("Wanna borrow an item today?", "Gusto mo bang humiram ng item ngayon?");
+    add(
+      "Wanna see the borrowed item today?",
+      "Gusto mo bang makita ang hiniram ko ngayon?",
+    );
+  } else if (input.intent === "my_borrowing_summary") {
+    const has = (filter) => loansForFilter(loans, filter, today).length > 0;
+    const wants = (filter) => input.loanFilter === filter || input.loanFilter === "all";
+    if (wants("due_soon") && has("due_soon")) {
+      add("Show my due soon items", "Ipakita ang mga due soon na item ko");
+    }
+    if ((wants("current") || input.loanFilter === "total") && has("current")) {
+      add("Show my current borrowed items", "Ipakita ang mga current kong hiniram na item");
+    }
+    if (wants("overdue") && has("overdue")) {
+      add("Show my overdue items", "Ipakita ang mga overdue na item ko");
+    }
+  } else if (
+    input.intent === "my_loan_items" &&
+    input.loanFilter === "borrowed_today" &&
+    loansForFilter(loans, "borrowed_today", today).length === 0
+  ) {
+    add("Wanna borrow an item today?", "Gusto mo bang humiram ng item ngayon?");
+  } else if (input.intent === "inventory_categories") {
+    for (const entry of inventoryCategorySummary(
+      input.equipment || [],
+      input.activeLoans || [],
+    ).slice(0, 4)) {
+      add(`Available ${entry.category} items?`, `Available na ${entry.category} items?`);
+    }
+  } else if (input.intent === "inventory_count") {
+    add("What items are available?", "Anong mga item ang available?");
+  }
+  return choices;
+}
+
+function loanItemResults(input) {
+  const today = input.today || manilaToday();
+  const equipment = input.equipment || [];
+  const loans = loansForFilter(input.personalLoans || [], input.loanFilter, today);
+  const seen = new Set();
+  const results = [];
+  for (const loan of loans) {
+    const key = loan.equipmentId || loan.id || loan.name;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const item = equipment.find((entry) => entry.id === loan.equipmentId);
+    let status;
+    if (item) {
+      status = itemStatus(item, input.activeLoans || []);
+    } else if (loan.status === "return_pending") {
+      status = "Return Pending";
+    } else if (loan.status === "approved") {
+      status = loan.checkedOutAt ? "Borrowed" : "Reserved";
+    } else {
+      status = "Available";
+    }
+    results.push({
+      id: String(loan.equipmentId || loan.id || key),
+      name: (item && item.name) || loan.name || "Unnamed item",
+      category: (item && item.category) || "",
+      location: (item && item.location) || "",
+      tag: (item && item.tag) || "",
+      brand: item && typeof item.brand === "string" ? item.brand : "",
+      model: item && typeof item.model === "string" ? item.model : "",
+      status,
+      dueDate:
+        loan.status !== "returned" && typeof loan.end === "string" ? loan.end : "",
+    });
+    if (results.length >= 20) break;
+  }
+  return results;
+}
+
 function buildBorrowerAssistantAnswer({
   intent,
   category = "",
@@ -1038,6 +1603,7 @@ function buildBorrowerAssistantAnswer({
   answer = "",
   question = "",
   guideTopic = "",
+  loanFilter = "",
   language = "english",
   today = manilaToday(),
 }) {
@@ -1085,21 +1651,56 @@ function buildBorrowerAssistantAnswer({
       : "Open Browse, choose an available item, and tap Request. Select your borrow and return dates, then submit the request. You can track its approval in Loans. After approval, check out the item and report its return when you are done.";
   }
 
+  if (intent === "my_borrowing_summary") {
+    return buildLoanSummaryAnswer({ loanFilter, personalLoans, language, today });
+  }
+  if (intent === "my_loan_items") {
+    return buildLoanItemsAnswer({ loanFilter, personalLoans, language, today });
+  }
+  if (intent === "borrowed_today_choice") {
+    return buildBorrowedTodayChoiceAnswer(language);
+  }
+  if (intent === "borrow_rules") return buildBorrowRulesAnswer(language);
+  if (intent === "item_location") {
+    return buildItemLocationAnswer({ category, itemQuery, equipment, language });
+  }
+  if (intent === "inventory_count") {
+    return buildInventoryCountAnswer({
+      category,
+      itemQuery,
+      equipment,
+      activeLoans,
+      language,
+    });
+  }
+  if (intent === "inventory_categories") {
+    return buildInventoryCategoriesAnswer({ equipment, activeLoans, language });
+  }
+
   if (intent === "my_loan_deadlines") {
     const loans = personalLoans
-      .filter((loan) => activeLoanStatuses.has(loan.status))
+      .filter(isCurrentlyBorrowed)
       .sort((a, b) => String(a.end || "").localeCompare(String(b.end || "")));
     if (loans.length === 0) {
       return filipino
         ? "Wala kang active loan na may return deadline sa ngayon."
         : "You have no active loans with a return deadline right now.";
     }
+    const showTimeLeft = timeLeftQuestion(normalizeConversationText(question));
+    const timeLeft = (loan) => {
+      const days = daysUntil(loan.end, today);
+      if (!showTimeLeft || days === null || days < 0) return "";
+      if (days === 0) return filipino ? " — ngayong araw ang due" : " — due today";
+      return filipino
+        ? ` — ${days} araw na lang`
+        : ` — ${days} ${plural(days, "day")} left`;
+    };
     return `${filipino ? "Mga return deadline ng active loans mo:" : "Your active loan deadlines:"}\n${loans
       .map(
         (loan) =>
           filipino
-            ? `${loan.name || "Unnamed item"} — ibalik sa ${formatDueDate(loan.end)}${isOverdue(loan.end, today) ? " (lampas na)" : ""}`
-            : `${loan.name || "Unnamed item"} — due ${formatDueDate(loan.end)}${isOverdue(loan.end, today) ? " (overdue)" : ""}`,
+            ? `${loan.name || "Unnamed item"} — ibalik sa ${formatDueDate(loan.end)}${isOverdue(loan.end, today) ? " (lampas na)" : ""}${timeLeft(loan)}`
+            : `${loan.name || "Unnamed item"} — due ${formatDueDate(loan.end)}${isOverdue(loan.end, today) ? " (overdue)" : ""}${timeLeft(loan)}`,
       )
       .join("\n")}`;
   }
@@ -1229,6 +1830,13 @@ function buildBorrowerAssistantResponse(input) {
         )
           .slice(0, input.intent === "suggest_item" ? 5 : 20)
       : [];
+  if (input.intent === "my_loan_items") {
+    return {
+      answer,
+      items: loanItemResults(input),
+      choices: buildBorrowerChoices(input),
+    };
+  }
   const itemResults =
     input.intent === "item_details"
       ? matchingItems(input.equipment, input.category, input.itemQuery).slice(0, 8)
@@ -1238,6 +1846,8 @@ function buildBorrowerAssistantResponse(input) {
             (item) => itemStatus(item, input.activeLoans) === "In Maintenance",
           )
           .slice(0, 20)
+      : input.intent === "item_location"
+      ? matchingItems(input.equipment, input.category, input.itemQuery).slice(0, 8)
       : input.intent === "inventory_list" || input.intent === "item_status"
       ? matchingItems(input.equipment, input.category, input.itemQuery)
           .slice(0, 20)
@@ -1257,12 +1867,15 @@ function buildBorrowerAssistantResponse(input) {
     model: typeof item.model === "string" ? item.model : "",
     status: itemStatus(item, input.activeLoans),
   }));
-  return { answer, items };
+  return { answer, items, choices: buildBorrowerChoices(input) };
 }
 
 module.exports = {
   buildBorrowerAssistantResponse,
+  buildBorrowerChoices,
   borrowerAnswerLanguage,
+  loansForFilter,
+  LOAN_FILTERS,
   borrowerProfileField,
   findInventoryCategory,
   fallbackBorrowerIntent,

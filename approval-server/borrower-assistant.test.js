@@ -97,6 +97,11 @@ test("app guidance recognizes Home, each Loans tab, Profile, and Settings", () =
   for (const tab of ["Pending", "Approved", "Borrowed", "History"]) {
     assert.match(loansGuide, new RegExp(tab));
   }
+  const borrowingSummaryGuide = respond(
+    "Where can I see the Borrowing summary?",
+  ).answer;
+  assert.match(borrowingSummaryGuide, /Overdue/);
+  assert.doesNotMatch(borrowingSummaryGuide, /Due soon/);
   const notificationGuide = respond(
     "How do I change notification settings?",
   ).answer;
@@ -104,13 +109,13 @@ test("app guidance recognizes Home, each Loans tab, Profile, and Settings", () =
   assert.match(notificationGuide, /Push notification/);
 });
 
-test("app guidance explains return verification in Filipino", () => {
+test("Tagalog app-guidance questions are understood and answered in English", () => {
   const question = "Paano gumagana ang return verification sa Pending?";
   assert.equal(intentOf(question), "app_guide");
   const reply = respond(question);
   assert.match(reply.answer, /Loans > Pending/);
-  assert.match(reply.answer, /verification ng Admin/);
-  assert.match(reply.answer, /hindi maaaring i-cancel/);
+  assert.match(reply.answer, /Admin approval/);
+  assert.match(reply.answer, /cannot be cancelled/);
   assert.deepEqual(reply.items, []);
 });
 
@@ -134,13 +139,19 @@ test("harmless non-Lendy words are not mistaken for greetings/thanks", () => {
   }
 });
 
-test("Filipino and Taglish greeting/thanks answer in Filipino; English in English", () => {
-  assert.equal(borrowerAnswerLanguage("salamat"), "filipino");
-  assert.equal(borrowerAnswerLanguage("kumusta"), "filipino");
-  assert.equal(borrowerAnswerLanguage("magandang umaga"), "filipino");
-  assert.equal(borrowerAnswerLanguage("hello po"), "filipino");
+test("answers are always in English regardless of the question language", () => {
+  assert.equal(borrowerAnswerLanguage("salamat"), "english");
+  assert.equal(borrowerAnswerLanguage("kumusta"), "english");
+  assert.equal(borrowerAnswerLanguage("magandang umaga"), "english");
+  assert.equal(borrowerAnswerLanguage("hello po"), "english");
   assert.equal(borrowerAnswerLanguage("hello"), "english");
   assert.equal(borrowerAnswerLanguage("thank you"), "english");
+  assert.match(respond("salamat po").answer, /^You're welcome/);
+  assert.match(respond("kumusta").answer, /^Hello/);
+  assert.match(respond("Saan makikita ang projector?").answer, /Room 2/);
+  assert.equal(respond("Anong brand ng Canon R50?", {
+    equipment: [{ ...equipment[0], brand: "Canon" }],
+  }).answer, "The brand is Canon.");
 });
 
 test("greeting/thanks/farewell/help replies carry no item data and no invented facts", () => {
@@ -152,9 +163,9 @@ test("greeting/thanks/farewell/help replies carry no item data and no invented f
   }
   assert.match(respond("hello").answer, /Lendy/);
   assert.match(respond("hello").answer, /^Hello/);
-  assert.match(respond("salamat po").answer, /Walang anuman/);
+  assert.match(respond("salamat po").answer, /You're welcome/);
   assert.match(respond("thank you").answer, /welcome/i);
-  assert.match(respond("kumusta").answer, /^Kumusta/);
+  assert.match(respond("kumusta").answer, /^Hello/);
 });
 
 test("Filipino borrow verbs (humiram/manghiram/paghiram) are understood", () => {
@@ -200,7 +211,7 @@ test("brand answers use only saved brands and include matching item cards", () =
   const savedFilipinoBrand = respond("Anong brand ng Canon R50?", {
     equipment: [{ ...equipment[0], brand: "Canon" }],
   });
-  assert.equal(savedFilipinoBrand.answer, "Ang brand ay Canon.");
+  assert.equal(savedFilipinoBrand.answer, "The brand is Canon.");
   assert.deepEqual(savedFilipinoBrand.items.map((item) => item.id), ["eq1"]);
 
   const missingEnglishBrand = respond("What brand is Camera Two?", {
@@ -217,7 +228,7 @@ test("brand answers use only saved brands and include matching item cards", () =
     const missingFilipinoBrand = respond(question, {
       equipment: [equipment[3]],
     });
-    assert.equal(missingFilipinoBrand.answer, "Walang naka-lagay na Brand.");
+    assert.equal(missingFilipinoBrand.answer, "Brand Not specified.");
     assert.deepEqual(
       missingFilipinoBrand.items.map((item) => item.id),
       ["eq4"],
@@ -246,7 +257,7 @@ test("brand questions match arbitrary item-name keywords, not only cameras", () 
     equipment: [keyboard],
     language: borrowerAnswerLanguage(question),
   });
-  assert.equal(missingBrand.answer, "Walang naka-lagay na Brand.");
+  assert.equal(missingBrand.answer, "Brand Not specified.");
   assert.deepEqual(missingBrand.items.map((item) => item.id), ["keyboard-1"]);
 
   const savedKeyboard = { ...keyboard, brand: "Logitech" };
@@ -256,7 +267,7 @@ test("brand questions match arbitrary item-name keywords, not only cameras", () 
     equipment: [savedKeyboard],
     language: borrowerAnswerLanguage(question),
   });
-  assert.equal(savedBrand.answer, "Ang brand ay Logitech.");
+  assert.equal(savedBrand.answer, "The brand is Logitech.");
   assert.deepEqual(savedBrand.items.map((item) => item.id), ["keyboard-1"]);
 });
 
@@ -279,8 +290,8 @@ test("overdue loans are flagged using stored dates only", () => {
   const { answer } = respond("do I have overdue items?", { today: "2026-11-22" });
   assert.match(answer, /Canon R50 — due [^\n]*2026 \(overdue\)/);
   assert.doesNotMatch(answer, /Epson X49[^\n]*overdue/);
-  const fil = respond("lampas na ba sa due date ang hiniram ko", { today: "2026-11-22" }).answer;
-  assert.match(fil, /Canon R50 — ibalik sa [^\n]*2026 \(lampas na\)/);
+  const tagalogQuestion = respond("lampas na ba sa due date ang hiniram ko", { today: "2026-11-22" }).answer;
+  assert.match(tagalogQuestion, /Canon R50 — due [^\n]*2026 \(overdue\)/);
 });
 
 test("plural deadline wording is understood", () => {
@@ -310,7 +321,7 @@ test("profile field phrasing without 'ano ang' / 'my'", () => {
 
 test("profile answers remain grounded: missing data is not invented", () => {
   const { answer } = respond("student id ko");
-  assert.match(answer, /Walang naka-save/);
+  assert.match(answer, /not listed/i);
   assert.doesNotMatch(answer, /\d{6,}/);
 });
 
@@ -323,4 +334,180 @@ test("regressions: existing intents unchanged", () => {
   assert.equal(intentOf("what is the weather today"), "unknown");
   assert.equal(intentOf("tell me a joke"), "unknown");
   assert.equal(borrowerProfileField("my gender"), "gender");
+});
+// ---------------------------------------------------------------------------
+// Borrowing summary, due soon, "borrowed today" choices, WHAT/WHERE/HOW questions
+// ---------------------------------------------------------------------------
+const { buildBorrowerChoices, loansForFilter } = require("./borrower-assistant");
+
+const TODAY = "2026-12-01";
+const noon = (date) => Date.parse(`${date}T12:00:00+08:00`);
+const summaryLoans = [
+  // current: borrowed + due soon (2 days away)
+  { id: "a", name: "Canon R50", equipmentId: "eq1", status: "approved", checkedOutAt: noon("2026-12-01"), start: "2026-12-01", end: "2026-12-03" },
+  // approved but not yet checked out; not counted as current borrowed
+  { id: "b", name: "Epson X49", equipmentId: "eq2", status: "approved", start: "2026-12-01", end: "2026-12-10" },
+  // current: return pending and overdue
+  { id: "c", name: "Dell Latitude", equipmentId: "eq3", status: "return_pending", checkedOutAt: noon("2026-11-20"), start: "2026-11-20", end: "2026-11-28" },
+  // returned
+  { id: "d", name: "Canon R50", equipmentId: "eq1", status: "returned", checkedOutAt: noon("2026-11-01"), start: "2026-11-01", end: "2026-11-05" },
+  { id: "e", name: "Epson X49", equipmentId: "eq2", status: "returned", checkedOutAt: noon("2026-11-02"), start: "2026-11-02", end: "2026-11-06" },
+  // not counted anywhere
+  { id: "f", name: "Camera Two", equipmentId: "eq4", status: "pending", start: "2026-12-05", end: "2026-12-06" },
+  { id: "g", name: "Camera Two", equipmentId: "eq4", status: "rejected", start: "2026-11-05", end: "2026-11-06" },
+];
+const ask = (q, extra = {}) => {
+  const classified = fallbackBorrowerIntent(q, equipment);
+  return {
+    classified,
+    reply: buildBorrowerAssistantResponse({
+      ...classified,
+      question: q,
+      equipment,
+      activeLoans: summaryLoans.filter((l) => ["approved", "return_pending"].includes(l.status)),
+      personalLoans: summaryLoans,
+      language: borrowerAnswerLanguage(q),
+      today: TODAY,
+      ...extra,
+    }),
+  };
+};
+
+test("loan counts match the Profile 'Borrowing summary' rules", () => {
+  assert.equal(loansForFilter(summaryLoans, "current", TODAY).length, 2);
+  assert.equal(loansForFilter(summaryLoans, "returned", TODAY).length, 2);
+  assert.equal(loansForFilter(summaryLoans, "total", TODAY).length, 4);
+  assert.equal(loansForFilter(summaryLoans, "due_soon", TODAY).length, 1);
+  assert.equal(loansForFilter(summaryLoans, "overdue", TODAY).length, 1);
+  assert.equal(loansForFilter(summaryLoans, "pending", TODAY).length, 1);
+  assert.equal(loansForFilter(summaryLoans, "borrowed_today", TODAY).length, 1);
+
+  const summary = buildBorrowerAssistantResponse({
+    intent: "my_borrowing_summary",
+    loanFilter: "all",
+    personalLoans: summaryLoans,
+    language: "english",
+    today: TODAY,
+  });
+  assert.match(summary.answer, /Overdue: 1/);
+  assert.doesNotMatch(summary.answer, /Due soon:/);
+});
+
+test("'how many total borrowed' answers with the user's own total", () => {
+  for (const q of ["how many total borrowed", "How many total borrowed do I have?", "ilan total borrowed ko", "ilan ang nahiram ko"]) {
+    const { classified, reply } = ask(q);
+    if (q === "ilan ang nahiram ko") {
+      assert.equal(classified.loanFilter, "total", q);
+    } else {
+      assert.equal(classified.intent, "my_borrowing_summary", q);
+      assert.equal(classified.loanFilter, "total", q);
+    }
+    assert.match(reply.answer, /\b4\b/, q);
+    assert.deepEqual(reply.items, [], q);
+  }
+});
+
+test("'how many' due soon / returned / current / overdue", () => {
+  assert.match(ask("how many items are due soon?").reply.answer, /\b1 item due soon/);
+  assert.match(ask("ilan ang due soon ko?").reply.answer, /\b1 item due soon/);
+  assert.match(ask("how many returned?").reply.answer, /returned 2 items/);
+  assert.match(ask("how many current borrowed").reply.answer, /2 borrowed items/);
+  assert.match(ask("how many overdue items do I have").reply.answer, /1 overdue item/);
+});
+
+test("the due soon count offers a button to see the items", () => {
+  const { reply } = ask("how many due soon");
+  assert.deepEqual(reply.choices.map((c) => c.question), ["Show my due soon items"]);
+  assert.equal(intentOf("Show my due soon items"), "my_loan_items");
+  assert.equal(fallbackBorrowerIntent("Show my due soon items", equipment).loanFilter, "due_soon");
+});
+
+test("asking to see due soon items returns item cards with due dates", () => {
+  for (const q of ["gusto ko makita mga items na due soon", "show me the items that are due soon", "due soon items", "ipakita ang due soon"]) {
+    const { classified, reply } = ask(q);
+    assert.equal(classified.intent, "my_loan_items", q);
+    assert.equal(classified.loanFilter, "due_soon", q);
+    assert.deepEqual(reply.items.map((i) => i.id), ["eq1"], q);
+    assert.equal(reply.items[0].dueDate, "2026-12-03", q);
+    assert.equal(reply.items[0].status, "Borrowed", q);
+  }
+});
+
+test("the borrowed-today question must be made specific with choices", () => {
+  for (const q of ["borrowed items today", "Borrowed item today", "borrowed today", "hiram ngayon"]) {
+    const { classified, reply } = ask(q);
+    assert.equal(classified.intent, "borrowed_today_choice", q);
+    assert.equal(reply.choices.length, 2, q);
+    assert.deepEqual(reply.items, [], q);
+  }
+  assert.deepEqual(
+    ask("borrowed items today").reply.choices.map((c) => c.label),
+    ["Wanna borrow an item today?", "Wanna see the borrowed item today?"],
+  );
+});
+
+test("choosing 'Wanna borrow an item today?' lists available items", () => {
+  const { classified, reply } = ask("Wanna borrow an item today?", {
+    activeLoans: [summaryLoans[0]],
+  });
+  assert.equal(classified.intent, "available_items");
+  assert.ok(reply.items.length > 0);
+  assert.ok(reply.items.every((i) => i.status === "Available"));
+});
+
+test("choosing 'Wanna see the borrowed item today?' lists what was checked out today", () => {
+  for (const q of ["Wanna see the borrowed item today?", "what did I borrow today", "Gusto mo bang makita ang hiniram ko ngayon?"]) {
+    const { classified, reply } = ask(q);
+    assert.equal(classified.intent, "my_loan_items", q);
+    assert.equal(classified.loanFilter, "borrowed_today", q);
+    assert.deepEqual(reply.items.map((i) => i.id), ["eq1"], q);
+  }
+});
+
+test("borrowed today with nothing checked out is accurate and offers to borrow", () => {
+  const { reply } = ask("Wanna see the borrowed item today?", {
+    personalLoans: [summaryLoans[3]],
+    activeLoans: [],
+  });
+  assert.deepEqual(reply.items, []);
+  assert.match(reply.answer, /haven't borrowed any item today/);
+  assert.deepEqual(reply.choices.map((c) => c.label), ["Wanna borrow an item today?"]);
+});
+
+test("approved-but-not-picked-up items are not reported as borrowed today", () => {
+  const { reply } = ask("Wanna see the borrowed item today?", {
+    personalLoans: [summaryLoans[1]],
+  });
+  assert.deepEqual(reply.items, []);
+  assert.match(reply.answer, /haven't checked out anything today/);
+});
+
+test("WHAT / WHERE / HOW / HOW LONG questions", () => {
+  assert.equal(intentOf("where is the Canon R50?"), "item_location");
+  assert.match(ask("where is the Canon R50?").reply.answer, /Room 1/);
+  assert.match(ask("saan makikita ang projector").reply.answer, /Room 2/);
+  assert.equal(intentOf("how long can I borrow an item?"), "borrow_rules");
+  assert.match(ask("how long can I borrow an item?").reply.answer, /14 days/);
+  assert.equal(intentOf("gaano katagal puwede humiram"), "borrow_rules");
+  assert.match(ask("how long do I have to return?").reply.answer, /2 days left/);
+  assert.equal(intentOf("what categories do you have?"), "inventory_categories");
+  assert.match(ask("what categories do you have?").reply.answer, /Camera — 2 items/);
+  assert.equal(intentOf("how many cameras do you have?"), "inventory_count");
+  assert.equal(intentOf("how do I return an item?"), "app_guide");
+  assert.equal(intentOf("what does due soon mean?"), "app_guide");
+  assert.equal(intentOf("how many cameras can I borrow?"), "available_items");
+});
+
+test("summary and choices never read other borrowers' data", () => {
+  const choices = buildBorrowerChoices({
+    intent: "my_borrowing_summary",
+    loanFilter: "all",
+    personalLoans: summaryLoans,
+    today: TODAY,
+  });
+  assert.deepEqual(choices.map((c) => c.question), [
+    "Show my due soon items",
+    "Show my current borrowed items",
+    "Show my overdue items",
+  ]);
 });

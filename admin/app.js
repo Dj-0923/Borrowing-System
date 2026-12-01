@@ -1959,22 +1959,6 @@
       updatedAt: Date.now()
     });
     if (borrowerUid) {
-      var chatRef = fsdb.collection('chats').doc(borrowerUid);
-      batch.set(chatRef, {
-        userId: borrowerUid,
-        userName: borrowerName(loan),
-        lastMessage: text,
-        lastMessageAt: firebase.firestore.FieldValue.serverTimestamp(),
-        lastSenderId: 'system',
-        lastSenderRole: 'system'
-      }, { merge: true });
-      batch.set(chatRef.collection('messages').doc('reservation_cancelled_' + id), {
-        senderId: 'system',
-        senderName: 'Lendy',
-        senderRole: 'system',
-        text: text,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
       batch.set(
         fsdb.collection('accounts').doc(borrowerUid)
           .collection('notifications').doc(id + '_reservation_cancelled'),
