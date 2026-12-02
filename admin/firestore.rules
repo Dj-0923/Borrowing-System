@@ -315,6 +315,20 @@ service cloud.firestore {
              || request.resource.data.isSeen is bool));
       }
     }
+    match /walkIns/{walkInId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['id', 'name', 'idNumber', 'course', 'createdAt', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.idNumber is string
+        && request.resource.data.idNumber.size() > 0
+        && request.resource.data.idNumber.size() <= 30
+        && request.resource.data.course is string
+        && request.resource.data.course.size() > 0
+        && request.resource.data.course.size() <= 60;
+    }
     match /admins/{adminId} {
       allow read: if signedIn() && request.auth.uid == adminId;
       allow write: if false;

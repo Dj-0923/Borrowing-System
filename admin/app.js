@@ -78,6 +78,7 @@
 
   /* ---------- icons ---------- */
   var ICONS = {
+    walkin: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>',
     chart: '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     filecheck: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m9 15 2 2 4-4"/>',
     archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
@@ -126,13 +127,15 @@
   var metaCol = fsdb.collection('meta');
   var requestsCol = fsdb.collection('accountRequests');
   var accountsCol = fsdb.collection('accounts');
+  var walkInsCol = fsdb.collection('walkIns');
   var chatsCol = fsdb.collection('chats');
   var publicAdminProfileDoc = fsdb.collection('publicProfiles').doc('admin');
 
   var profileDoc = metaCol.doc(currentUser.uid);
   var adminNotificationsCol = profileDoc.collection('adminNotifications');
   var chatReadsCol = profileDoc.collection('chatReads');
-  var db = { equipment: [], loans: [], profile: null, accountRequests: [], accounts: [], chats: [] };
+  var db = { equipment: [], loans: [], profile: null, accountRequests: [], accounts: [], chats: [], walkIns: [] };
+  var walkInsError = null;
   var notificationMeta = Object.create(null);
   var chatReadMeta = Object.create(null);
   var pendingNotificationMeta = Object.create(null);
@@ -237,6 +240,15 @@
   watch(loansCol, 'loans');
   watch(requestsCol, 'accountRequests');
   watch(accountsCol, 'accounts');
+  /* Saved walk-in borrowers. Own listener so a missing Firestore rule never blocks the whole console. */
+  walkInsCol.onSnapshot(function (snap) {
+    db.walkIns = snap.docs.map(function (d) { return Object.assign({}, d.data(), { id: d.id }); });
+    walkInsError = null;
+    if (allLoaded()) render();
+  }, function (err) {
+    walkInsError = err;
+    if (allLoaded()) render();
+  });
   chatsCol.onSnapshot(function (snap) {
     db.chats = snap.docs.map(function (d) {
       return Object.assign({}, d.data(), { id: d.id });
@@ -571,7 +583,7 @@
   /* ---------- ui state ---------- */
   var state = {
     view: 'dashboard', lastView: null, lastChartKey: null, chartMode: 'day', chartAnimation: false, sidebarOpen: false, modal: null,
-    filter: { inventory: 'all', inventoryCategory: 'all', history: 'all', usersRole: 'all', usersCourse: 'all' }, q: { inventory: '', history: '', users: '', messages: '' },
+    filter: { inventory: 'all', inventoryCategory: 'all', history: 'all', usersRole: 'all', usersCourse: 'all' }, q: { inventory: '', history: '', users: '', messages: '', walkins: '' },
     chatUserId: null, chatMessages: [], chatError: null, chatDraft: ''
   };
   var activeEquipmentCrop = null;
@@ -640,6 +652,7 @@
       ['requests', 'Account Request', 'userplus', pendingRequests().length],
       ['inventory', 'Inventory', 'archive', 0],
       ['users', 'Users', 'users', 0],
+      ['walkins', 'Walk-ins', 'walkin', 0],
       ['messages', 'Messages', 'messages', unreadChatCount()],
       ['history', 'Borrowing history', 'scroll', 0],
       ['notifications', 'Notifications', 'bell', attention]
@@ -761,7 +774,7 @@
       '<div class="activity-grid px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="text-right">Status</span></div>' +
       loans.map(function (l) {
         return '<div class="activity-grid px-4 py-3.5 text-[13px] border-t border-line">' +
-          '<span class="truncate font-medium">' + esc(l.name) + '</span><span class="truncate">' + esc(borrowerName(l)) + '</span>' +
+          '<span class="truncate font-medium">' + esc(l.name) + '</span>' + borrowerCell(l) +
           '<span class="tnum text-muted">' + loanPeriod(l) + '</span>' +
           '<span class="activity-status">' + pill(loanStatus(l)) + '</span></div>';
       }).join('') + '</div></div>';
@@ -1489,7 +1502,7 @@
     var rows = loans.filter(function (l) {
       var st = loanStatus(l);
       var ok = f === 'all' || (f === 'active' ? (st === 'approved' || st === 'overdue' || st === 'return_pending') : st === f);
-      return ok && (!q || (l.name + ' ' + borrowerName(l)).toLowerCase().indexOf(q) !== -1);
+      return ok && (!q || (l.name + ' ' + borrowerName(l) + ' ' + (l.borrowerIdNumber || '')).toLowerCase().indexOf(q) !== -1);
     });
     var C = 'grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_104px]';
     var table;
@@ -1499,7 +1512,7 @@
         rows.map(function (l) {
           var st = loanStatus(l);
           return '<div class="grid ' + C + ' gap-3 px-4 py-3.5 items-center text-[13px] border-t border-line">' +
-            '<span class="truncate font-medium">' + esc(l.name) + '</span><span class="truncate">' + esc(borrowerName(l)) + '</span>' +
+            '<span class="truncate font-medium">' + esc(l.name) + '</span>' + borrowerCell(l) +
             '<span class="tnum text-muted">' + loanPeriod(l) + '</span>' +
             '<span class="text-center">' + pill(st) + '</span></div>';
         }).join('') + '</div></div>';
@@ -1551,41 +1564,104 @@
     return '<div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-line last:border-b-0 text-sm">' +
       '<span class="text-muted">' + esc(label) + '</span><span class="font-medium text-right">' + valueHtml + '</span></div>';
   }
+  function profileCard(title, note, inner) {
+    return '<section class="rounded-2xl bg-card border border-line shadow-soft p-5">' +
+      '<h2 class="font-display font-bold text-base text-brand-deep">' + title + '</h2>' +
+      (note ? '<p class="text-xs text-muted mt-0.5">' + note + '</p>' : '') + inner + '</section>';
+  }
+  function profileField(label, valueHtml) {
+    return '<div class="px-5 py-3.5 border-b border-line flex flex-col gap-0.5">' +
+      '<span class="text-xs text-muted">' + esc(label) + '</span>' +
+      '<span class="text-sm font-semibold break-words">' + valueHtml + '</span></div>';
+  }
+  function profileAttentionRow(count, label, view, filter, bad) {
+    return '<button data-action="nav" data-view="' + view + '"' + (filter ? ' data-filter="' + filter + '"' : '') +
+      ' class="flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition hover:-translate-y-0.5" style="background:var(--cream)">' +
+      '<span>' + label + '</span>' +
+      '<span class="font-display font-bold text-[1.4rem] leading-none tnum ' + (bad && count > 0 ? 't-bad' : 'text-brand-deep') + '">' + count + '</span></button>';
+  }
+  function profileWeekChart() {
+    var data = chartData('day');
+    var max = Math.max(1, Math.max.apply(null, data.map(function (d) { return d.count; })));
+    var total = data.reduce(function (a, d) { return a + d.count; }, 0);
+    return profileCard('This week', plural(total, 'checkout') + ' in the last 7 days',
+      '<div class="mt-4 flex items-end gap-2 h-[110px]">' +
+      data.map(function (d) {
+        var h = d.count === 0 ? '3px' : Math.max(8, Math.round(d.count / max * 80)) + 'px';
+        return '<div class="flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1.5" title="' + esc(d.sub) + ': ' + plural(d.count, 'checkout') + '">' +
+          '<span class="text-[11px] font-semibold text-brand-deep tnum ' + (d.count ? '' : 'opacity-0') + '">' + d.count + '</span>' +
+          '<div class="w-full max-w-[26px] rounded-t-md" style="height:' + h + ';background:' + (d.count ? 'var(--brand)' : 'var(--bar-track)') + '"></div>' +
+          '<span class="text-[11px] ' + (d.isNow ? 'font-bold text-ink' : 'text-muted') + '">' + d.label + '</span></div>';
+      }).join('') + '</div>');
+  }
   function viewProfile() {
     var p = profileData();
+    var s = stats();
+    var lastSignIn = currentUser && currentUser.metadata && currentUser.metadata.lastSignInTime
+      ? new Date(currentUser.metadata.lastSignInTime).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+      : '\u2014';
+    var recent = db.loans.slice().sort(function (a, b) { return b.updatedAt - a.updatedAt; }).slice(0, 5);
+    var qa = function (action, ic, label, view) {
+      return '<button class="btn btn-ghost justify-start min-h-[44px]" data-action="' + action + '"' + (view ? ' data-view="' + view + '"' : '') + '>' + icon(ic, 'w-4 h-4') + label + '</button>';
+    };
+
+    var avatar = p.photo
+      ? '<span class="block w-[88px] h-[88px] rounded-full overflow-hidden border-4 border-card"><img src="' + p.photo + '" alt="" class="w-full h-full object-cover"></span>'
+      : '<span class="flex w-[88px] h-[88px] rounded-full items-center justify-center font-display font-bold text-3xl text-white border-4 border-card" style="background:var(--btn-bg)">' + esc(initials(p.name)) + '</span>';
+
+    var identity =
+      '<section class="rounded-2xl bg-card border border-line shadow-soft overflow-hidden">' +
+      '<div class="h-[110px]" style="background:linear-gradient(120deg,var(--side-from),var(--brand))"></div>' +
+      '<div class="px-6 pb-6 -mt-11 flex flex-wrap items-end gap-4">' +
+      '<button class="relative shrink-0" data-action="open-edit-profile" aria-label="Change profile picture">' + avatar +
+      '<span class="absolute right-0 bottom-0 w-7 h-7 rounded-full bg-card border border-line flex items-center justify-center text-brand shadow-soft">' + icon('pencil', 'w-3.5 h-3.5') + '</span></button>' +
+      '<div class="min-w-[200px] flex-1 pt-12">' +
+      '<p class="font-display font-bold text-[1.4rem] leading-tight">' + esc(p.name) + '</p>' +
+      '<span class="pill mt-1.5 inline-flex" style="color:var(--ok-fg);background:var(--ok-bg);border-color:var(--ok-bd)">Administrator</span></div>' +
+      '<button class="btn btn-ghost min-h-[44px]" data-action="open-edit-profile">' + icon('pencil', 'w-4 h-4') + 'Edit profile</button></div></section>';
+
+    var details =
+      '<section class="rounded-2xl bg-card border border-line shadow-soft overflow-hidden">' +
+      '<div class="px-5 py-4"><h2 class="font-display font-bold text-base text-brand-deep">Account details</h2></div>' +
+      '<div class="grid border-t border-line" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">' +
+      profileField('Full name', esc(p.name)) + profileField('Role', esc(p.role)) +
+      profileField('Email', '<a href="mailto:' + esc(p.email) + '" class="underline underline-offset-2">' + esc(p.email) + '</a>') +
+      profileField('Member since', esc(p.memberSince)) + profileField('Last sign-in', esc(lastSignIn)) +
+      profileField('Password', 'Managed by Firebase Authentication') +
+      '</div></section>';
+
+    var security =
+      '<section class="rounded-2xl bg-card border border-line shadow-soft p-5 flex flex-wrap items-center justify-between gap-3">' +
+      '<div><h2 class="font-display font-bold text-base text-brand-deep">Security</h2>' +
+      '<p class="text-xs text-muted mt-0.5">Reset your password or end this session.</p></div>' +
+      '<div class="flex gap-2.5">' +
+      '<button class="btn btn-ghost min-h-[44px]" data-action="open-change-password">Reset password</button>' +
+      '<button class="btn btn-danger min-h-[44px]" data-action="sign-out">Sign out</button></div></section>';
+
+    var attention = profileCard('Needs your attention', '',
+      '<div class="mt-3 grid gap-2.5">' +
+      profileAttentionRow(s.pending, 'Pending requests', 'approvals') +
+      profileAttentionRow(s.returnPending, 'Return verifications', 'return-verification') +
+      profileAttentionRow(s.overdue, 'Overdue returns', 'history', 'overdue', true) + '</div>');
+
+    var quick = profileCard('Quick actions', '',
+      '<div class="mt-3.5 grid grid-cols-2 gap-2.5">' +
+      qa('open-add', 'plus', 'Add equipment') + qa('open-request', 'plus', 'New request') +
+      qa('nav', 'messages', 'Open messages', 'messages') + qa('nav', 'bell', 'Notifications', 'notifications') + '</div>');
+
+    var activity = '<section class="mt-5">' + sectionHead('Recent activity', 'Latest borrows and returns') +
+      (recent.length ? activityTable(recent)
+        : emptyState('inbox', 'No activity yet', 'Borrows, returns and requests will show up here as they happen.')) + '</section>';
+
     return pageHeader('Profile', 'View and manage your account details.') +
-      '<div class="mt-8 grid gap-5 max-w-2xl">' +
-
-      '<div class="rounded-2xl bg-card border border-line shadow-soft p-5 flex flex-wrap items-center gap-4">' +
-      '<button class="relative shrink-0" data-action="open-edit-profile" aria-label="Change profile picture">' +
-      (p.photo
-        ? '<span class="block w-16 h-16 rounded-full overflow-hidden"><img src="' + p.photo + '" alt="" class="w-full h-full object-cover"></span>'
-        : '<span class="flex w-16 h-16 rounded-full items-center justify-center font-display font-bold text-xl text-white" style="background:var(--btn-bg)">' + esc(initials(p.name)) + '</span>') +
-      '<span class="absolute -right-1 -bottom-1 w-6 h-6 rounded-full bg-card border border-line flex items-center justify-center text-brand shadow-soft">' + icon('pencil', 'w-3 h-3') + '</span>' +
-      '</button>' +
-      '<div class="min-w-0 flex-1">' +
-      '<p class="font-display font-bold text-lg">' + esc(p.name) + '</p>' +
-      '<span class="pill mt-1.5 inline-flex" style="color:var(--ok-fg);background:var(--ok-bg);border-color:var(--ok-bd)">Administrator</span>' +
-      '<p class="text-xs text-muted mt-2">' + esc(p.email) + ' \u00b7 Member since ' + esc(p.memberSince) + '</p></div>' +
-      '<button class="btn btn-ghost" data-action="open-edit-profile">' + icon('pencil', 'w-4 h-4') + 'Edit profile</button></div>' +
-
-      '<div class="rounded-2xl bg-card border border-line shadow-soft overflow-hidden">' +
-      detailRow('Full name', esc(p.name)) + detailRow('Role', esc(p.role)) +
-      detailRow('Email', '<a href="mailto:' + esc(p.email) + '" class="underline underline-offset-2">' + esc(p.email) + '</a>') +
-      '</div>' +
-
-      '<div>' + sectionHead('Security') +
-      '<div class="rounded-2xl bg-card border border-line shadow-soft p-4 flex flex-wrap items-center justify-between gap-3">' +
-      '<div><p class="font-semibold text-sm">Password</p><p class="text-xs text-muted mt-0.5">Managed by Firebase Authentication</p></div>' +
-      '<button class="btn btn-ghost btn-sm" data-action="open-change-password">Reset password</button></div>' +
-      '<div class="rounded-2xl bg-card border border-line shadow-soft p-4 flex flex-wrap items-center justify-between gap-3 mt-3">' +
-      '<div><p class="font-semibold text-sm">Signed in as</p><p class="text-xs text-muted mt-0.5">' + esc(currentUser ? currentUser.email : '') + '</p></div>' +
-      '<button class="btn btn-danger btn-sm" data-action="sign-out">Sign out</button></div></div>' +
-
-      '</div>';
+      '<div class="mt-8 max-w-6xl">' +
+      '<div class="flex flex-wrap gap-5 items-start">' +
+      '<div class="min-w-0 grid gap-5" style="flex:2 1 460px">' + identity + details + security + '</div>' +
+      '<div class="min-w-0 grid gap-5" style="flex:1 1 300px">' + attention + profileWeekChart() + quick + '</div>' +
+      '</div>' + activity + '</div>';
   }
 
-  var VIEWS = { dashboard: viewDashboard, approvals: viewApprovals, 'return-verification': viewReturnVerification, requests: viewRequests, inventory: viewInventory, users: viewUsers, messages: viewMessages, history: viewHistory, notifications: viewNotifications, profile: viewProfile };
+  var VIEWS = { dashboard: viewDashboard, approvals: viewApprovals, 'return-verification': viewReturnVerification, requests: viewRequests, inventory: viewInventory, users: viewUsers, messages: viewMessages, history: viewHistory, walkins: viewWalkIns, notifications: viewNotifications, profile: viewProfile };
 
   /* ---------- render ---------- */
   function centerScreen(inner) {
@@ -2107,20 +2183,236 @@
       '<button data-action="close-modal" class="w-8 h-8 -mr-2 -mt-1 rounded-lg flex items-center justify-center text-muted hover:bg-tint" aria-label="Close">' + icon('x', 'w-4 h-4') + '</button></div>';
   };
 
-  function requestForm(m) {
+  function borrowerCell(l) {
+    var sub = [l.borrowerCourse, l.borrowerIdNumber].filter(Boolean).join(' \u00b7 ');
+    return '<span class="min-w-0"><span class="block truncate">' + esc(borrowerName(l)) + '</span>' +
+      (sub ? '<span class="block truncate text-[11px] text-muted">' + esc(sub) + '</span>' : '') + '</span>';
+  }
+  /* Walk-ins = borrowers without an app account: loans made from the admin
+     console have no borrowerUid. Grouped by ID number (or name if no ID). */
+  function walkInBorrowers() {
+    var map = Object.create(null), byName = Object.create(null), list = [];
+    var keyFor = function (id, name) { return id ? 'id:' + id.toLowerCase() : 'name:' + normName(name); };
+    db.walkIns.forEach(function (r) {
+      var name = String(r.name || '').trim();
+      if (!name) return;
+      var id = String(r.idNumber || '').trim(), key = keyFor(id, name);
+      if (map[key]) return;
+      var w = map[key] = { key: key, docId: r.id, name: name, role: r.role || '', idNumber: id, course: r.course || '', loans: [], lastStart: '' };
+      byName[normName(name)] = w;
+      list.push(w);
+    });
+    db.loans.forEach(function (l) {
+      var name = String(l.borrower || '').trim();
+      if (l.borrowerUid || !name) return;
+      var id = String(l.borrowerIdNumber || '').trim(), key = keyFor(id, name);
+      var w = map[key] || (!id && byName[normName(name)]);
+      if (!w) { w = map[key] = { key: key, docId: '', name: name, role: '', idNumber: id, course: '', loans: [], lastStart: '' }; list.push(w); }
+      w.loans.push(l);
+      if (!w.course && l.borrowerCourse) w.course = l.borrowerCourse;
+      if (!w.role && l.borrowerRole) w.role = l.borrowerRole;
+      if (l.start && l.start > w.lastStart) { w.lastStart = l.start; if (!w.docId) w.name = name; }
+    });
+    return list;
+  }
+  /* Students pick a Course; Faculty pick a College (same split as the mobile request-account screen). */
+  function courseOptionsHtml(role, selected) {
+    var faculty = role === 'faculty';
+    var list = faculty ? FACULTY_COLLEGE_SHORTCUTS : COURSE_SHORTCUTS;
+    var chosen = collegeShortcut(selected);
+    return '<option value="" disabled selected hidden>Select ' + (faculty ? 'college' : 'course') + '\u2026</option>' + list.map(function (o) {
+      return '<option value="' + esc(o.short) + '"' + (o.short === chosen ? ' selected' : '') + '>' + esc(o.full + ' (' + o.short + ')') + '</option>';
+    }).join('');
+  }
+  function borrowerIdentityFields(p, v) {
+    var role = v && v.role === 'faculty' ? 'faculty' : 'student', faculty = role === 'faculty';
+    var radios = ['student', 'faculty'].map(function (r) {
+      return '<label class="flex items-center gap-2 text-sm"><input type="radio" name="role" value="' + r + '" class="w-4 h-4" style="accent-color:var(--brand)"' +
+        (r === role ? ' checked' : '') + '>' + (r === 'student' ? 'Student' : 'Faculty') + '</label>';
+    }).join('');
+    return '<div><span class="lbl">Role</span><div class="flex gap-6 mt-1" role="radiogroup" aria-label="Role">' + radios + '</div></div>' +
+      '<div><label class="lbl" for="' + p + 'idno" data-idlabel>' + (faculty ? 'Faculty' : 'Student') + ' ID No.</label>' +
+      '<input id="' + p + 'idno" name="idNumber" type="text" inputmode="numeric" pattern="[0-9]*" class="field" placeholder="e.g. 202100123" maxlength="20" autocomplete="off" value="' + esc(v && v.idNumber || '') + '"></div>' +
+      '<div><label class="lbl" for="' + p + 'course" data-courselabel>' + (faculty ? 'College' : 'Course') + '</label>' +
+      '<select id="' + p + 'course" name="course" class="field">' + courseOptionsHtml(role, v && v.course) + '</select></div>';
+  }
+  function applyBorrowerRole(form, role, course) {
+    var faculty = role === 'faculty';
+    var idl = form.querySelector('[data-idlabel]'), cl = form.querySelector('[data-courselabel]'), sel = form.elements.course;
+    if (idl) idl.textContent = (faculty ? 'Faculty' : 'Student') + ' ID No.';
+    if (cl) cl.textContent = faculty ? 'College' : 'Course';
+    if (sel) sel.innerHTML = courseOptionsHtml(role, course || '');
+  }
+  function requestWalkInDeletion(key) {
+    var borrower = walkInBorrowers().find(function (w) { return w.key === key; });
+    if (!borrower) {
+      toast('Could not delete the walk-in: borrower is no longer available.', 'bad');
+      return;
+    }
+    var profiles = db.walkIns.filter(function (record) {
+      var idNumber = String(record.idNumber || '').trim();
+      return borrower.idNumber
+        ? idNumber.toLowerCase() === borrower.idNumber.toLowerCase()
+        : !idNumber && normName(record.name) === normName(borrower.name);
+    });
+    pendingConfirm = function () {
+      var refs = borrower.loans.map(function (loan) { return loansCol.doc(loan.id); })
+        .concat(profiles.map(function (record) { return walkInsCol.doc(record.id); }));
+      function deleteBatch(offset) {
+        var current = refs.slice(offset, offset + 450);
+        if (!current.length) return Promise.resolve();
+        var batch = fsdb.batch();
+        current.forEach(function (ref) { batch.delete(ref); });
+        return batch.commit().then(function () { return deleteBatch(offset + current.length); });
+      }
+      deleteBatch(0)
+        .then(function () {
+          toast(borrower.name + ' and ' + plural(borrower.loans.length, 'borrowing record') + ' deleted.');
+        })
+        .catch(function (err) {
+          toast('Could not completely delete ' + borrower.name + ': ' + err.message +
+            ' Some records may already have been deleted.', 'bad');
+        });
+    };
+    openModal({
+      type: 'confirm',
+      title: 'Delete ' + borrower.name + ' and their borrowing history?',
+      body: 'This permanently deletes the walk-in details and all ' +
+        plural(borrower.loans.length, 'related loan record') + '. This cannot be undone.',
+      label: 'Delete walk-in', danger: true
+    });
+  }
+  function knownBorrowers() {
+    var seen = Object.create(null), out = [];
+    var add = function (name, idNumber, course, role) {
+      var key = normName(name);
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      out.push({ name: String(name).trim(), idNumber: idNumber || '', course: course || '', role: role === 'faculty' ? 'faculty' : role === 'student' ? 'student' : '' });
+    };
+    db.accounts.forEach(function (a) { add(a.name, a.idNumber, collegeShortcut(a.course || a.college), a.role); });
+    walkInBorrowers().forEach(function (w) { add(w.name, w.idNumber, collegeShortcut(w.course), w.role); });
+    return out.slice(0, 300);
+  }
+  function showRequestEquipmentOptions(input) {
+    var list = document.getElementById('f-item-list');
+    if (!input || !list) return [];
+    var needle = normName(input.value);
+    var matches = db.equipment.filter(function (e) {
+      return itemStatus(e) === 'available' &&
+        (!needle || normName([e.name, equipmentTag(e), e.category, e.brand].join(' ')).indexOf(needle) !== -1);
+    });
+    list.innerHTML = matches.length
+      ? matches.map(function (e, index) {
+        return '<button type="button" id="f-item-option-' + index + '" role="option" aria-selected="false" data-action="select-request-equipment" data-id="' + esc(e.id) + '" class="block w-full px-3 py-2 text-left text-sm hover:bg-tint focus:bg-tint focus:outline-none">' +
+          esc(e.name) + ' (' + esc(equipmentTag(e)) + ')</button>';
+      }).join('')
+      : '<div role="option" aria-disabled="true" class="px-3 py-2 text-sm text-muted">No matching equipment</div>';
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    input.removeAttribute('aria-activedescendant');
+    input.dataset.activeIndex = '-1';
+    var count = document.getElementById('f-item-count');
+    if (count) count.textContent = input.value.trim() ? plural(matches.length, 'match') : plural(matches.length, 'item') + ' available';
+    return matches;
+  }
+  function closeRequestEquipmentOptions() {
+    var input = document.getElementById('f-item-search');
+    var list = document.getElementById('f-item-list');
+    if (input) {
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      input.dataset.activeIndex = '-1';
+    }
+    if (list) list.hidden = true;
+  }
+  function selectRequestEquipment(id) {
+    var equipment = eqById(id);
+    var input = document.getElementById('f-item-search');
+    var itemId = document.getElementById('f-item');
+    if (!input || !itemId) return;
+    if (!equipment || itemStatus(equipment) !== 'available') {
+      itemId.value = '';
+      formError('That item is not available right now. Pick another one.');
+      closeRequestEquipmentOptions();
+      return;
+    }
+    input.value = equipment.name + ' (' + equipmentTag(equipment) + ')';
+    itemId.value = equipment.id;
+    input.focus();
+    closeRequestEquipmentOptions();
+  }
+  function viewWalkIns() {
+    var q = state.q.walkins.trim().toLowerCase();
+    var all = walkInBorrowers();
+    var out = function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; };
+    var rows = all.filter(function (w) {
+      return !q || (w.name + ' ' + w.idNumber + ' ' + w.course).toLowerCase().indexOf(q) !== -1;
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    var itemsOut = all.reduce(function (n, w) { return n + w.loans.filter(out).length; }, 0);
+    var cards = [['Walk-in borrowers', all.length], ['Items out now', itemsOut]];
+    var C = 'grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_92px_minmax(0,1.2fr)_72px_80px_100px_150px]';
+    var table;
+    if (rows.length) {
+      table = '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="min-w-[980px] rounded-2xl border border-line bg-card overflow-hidden">' +
+        '<div class="grid ' + C + ' gap-3 px-4 py-3 bg-head text-[13px] font-bold"><span>Name</span><span>ID number</span><span>Role</span><span>Course / College</span><span class="text-center">Items out</span><span class="text-center">Borrowed</span><span>Last borrowed</span><span class="text-right">Actions</span></div>' +
+        rows.map(function (w) {
+          return '<div class="grid ' + C + ' gap-3 px-4 py-3.5 items-center text-[13px] border-t border-line">' +
+            '<span class="truncate font-medium">' + esc(w.name) + '</span>' +
+            '<span class="truncate tnum">' + esc(w.idNumber || '\u2014') + '</span>' +
+            '<span>' + (w.role ? rolePill(w.role) : '<span class="text-muted">\u2014</span>') + '</span>' +
+            '<span class="truncate text-muted">' + esc(collegeShortcut(w.course) || '\u2014') + '</span>' +
+            '<span class="text-center tnum">' + w.loans.filter(out).length + '</span>' +
+            '<span class="text-center tnum">' + w.loans.filter(isCheckout).length + '</span>' +
+            '<span class="tnum text-muted">' + (w.lastStart ? fmt(w.lastStart) : '\u2014') + '</span>' +
+            '<span class="flex justify-end gap-1.5">' +
+            '<button class="btn btn-ghost btn-sm" data-action="delete-walkin" data-key="' + esc(w.key) + '" aria-label="Delete ' + esc(w.name) + ' and borrowing history" title="Delete">' + icon('trash', 'w-3.5 h-3.5') + '</button>' +
+            '</span></div>';
+        }).join('') + '</div></div>';
+    } else if (!all.length) {
+      table = emptyState('walkin', 'No walk-in borrowers yet', 'Add a borrower who has no app account, then create their request.',
+        '<button class="btn btn-primary" data-action="open-walkin">' + icon('plus', 'w-4 h-4') + 'Add walk-in</button>');
+    } else {
+      table = emptyState('search', 'No matching borrowers', 'Try another name or ID number.');
+    }
+    var walkInsBanner = walkInsError
+      ? '<div class="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Could not load saved walk-ins: ' +
+        esc(walkInsError.message || 'Deploy the updated firestore.rules.') + '</div>' : '';
+    return pageHeader('Walk-ins', 'Borrowers without an app account.',
+      '<button class="btn btn-primary min-h-[44px]" data-action="open-walkin">' + icon('plus', 'w-4 h-4') + 'Add walk-in</button>') + walkInsBanner +
+      '<div class="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">' +
+      cards.map(function (c) {
+        return '<div class="rounded-2xl bg-card border border-line shadow-soft px-5 py-5">' +
+          '<span class="block font-display font-medium text-[2.2rem] leading-none tnum text-brand-deep">' + c[1] + '</span>' +
+          '<span class="block mt-2.5 text-sm text-muted">' + c[0] + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="mt-6 flex flex-wrap items-center gap-2">' + searchBox('walkins', 'Search name or ID number') + '</div>' +
+      '<div class="mt-5">' + table + '</div>' +
+      '<p class="mt-3 text-xs text-muted">Showing ' + rows.length + ' of ' + all.length + ' walk-in borrowers</p>';
+  }
+
+  function requestForm(m, modalTitle, isWalkIn) {
     var avail = db.equipment.filter(function (e) { return itemStatus(e) === 'available'; });
     if (!avail.length) {
-      return modalHead('New borrow request') +
+      return modalHead(modalTitle || 'New borrow request') +
         '<p class="text-sm text-muted mt-3">' + (db.equipment.length ? 'Nothing is available to borrow right now. Mark an item returned or bring one back from maintenance.' : 'There is no equipment yet. Add an item first.') + '</p>' +
         '<div class="mt-5 flex justify-end gap-2"><button class="btn btn-ghost" data-action="close-modal">Close</button>' +
         (!db.equipment.length ? '<button class="btn btn-primary" data-action="open-add">Add equipment</button>' : '') + '</div>';
     }
     var t = today();
-    return modalHead('New borrow request', 'Requests go to the approval queue unless you approve them now.') +
-      '<form data-form="request" novalidate class="mt-5 grid gap-4">' +
-      '<div><label class="lbl" for="f-item">Equipment</label><select id="f-item" name="equipmentId" class="field">' +
-      avail.map(function (e) { return '<option value="' + e.id + '"' + (e.id === m.prefill ? ' selected' : '') + '>' + esc(e.name) + ' (' + esc(equipmentTag(e)) + ')</option>'; }).join('') + '</select></div>' +
-      '<div><label class="lbl" for="f-borrower">Borrower</label><input id="f-borrower" name="borrower" class="field" placeholder="Student or faculty name" maxlength="60" autocomplete="off"></div>' +
+    var prefilledItem = m.prefill ? eqById(m.prefill) : null;
+    var pre = m.borrower || {};
+    return modalHead(modalTitle || 'New borrow request', 'Requests go to the approval queue unless you approve them now.') +
+      '<form data-form="request"' + (isWalkIn ? ' data-walkin-request="true"' : '') + ' novalidate class="mt-5 grid gap-4">' +
+      '<div><label class="lbl" for="f-item-search">Equipment</label>' +
+      '<div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none">' + icon('search', 'w-4 h-4') + '</span>' +
+      '<input id="f-item-search" name="equipmentName" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="f-item-list" class="field" style="padding-left:2.2rem;padding-right:2.5rem" placeholder="Search name, tag or category" autocomplete="off" value="' + esc(prefilledItem ? prefilledItem.name + ' (' + equipmentTag(prefilledItem) + ')' : '') + '">' +
+      '<button type="button" data-action="toggle-request-equipment" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:bg-tint" aria-label="Show available equipment">' + icon('chevronsupdown', 'w-4 h-4') + '</button>' +
+      '<div id="f-item-list" role="listbox" hidden class="absolute left-0 right-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-xl border border-line bg-card shadow-lg"></div></div>' +
+      '<input id="f-item" type="hidden" name="equipmentId" value="' + esc(prefilledItem ? prefilledItem.id : '') + '">' +
+      '<p id="f-item-count" class="text-[11px] text-muted mt-1">' + plural(avail.length, 'item') + ' available</p></div>' +
+      '<div><label class="lbl" for="f-borrower">Name</label><input id="f-borrower" name="borrower" class="field" placeholder="Student or faculty name" maxlength="60" autocomplete="off" value="' + esc(pre.name || '') + '"></div>' +
+      borrowerIdentityFields('f-', pre) +
       '<div class="grid grid-cols-2 gap-3">' +
       '<div><label class="lbl" for="f-start">Borrow from</label><input id="f-start" name="start" type="date" class="field" value="' + t + '" min="' + t + '"></div>' +
       '<div><label class="lbl" for="f-end">Return by</label><input id="f-end" name="end" type="date" class="field" value="' + addDays(t, 3) + '" min="' + t + '" max="' + addDays(t, 14) + '"></div></div>' +
@@ -2313,7 +2605,7 @@
     var m = state.modal, root = $('#modal-root');
     if (!m) { root.innerHTML = ''; return; }
     var equipmentModal = m.type === 'add' || m.type === 'edit-equipment';
-    var inner = m.type === 'request' ? requestForm(m) : m.type === 'add' ? addForm() : m.type === 'edit-equipment' ?
+    var inner = m.type === 'request' ? requestForm(m) : m.type === 'walkin' ? requestForm(m, 'Add walk-in borrower', true) : m.type === 'add' ? addForm() : m.type === 'edit-equipment' ?
       (eqById(m.id) ? addForm(eqById(m.id)) : modalHead('Equipment unavailable') + '<p class="text-sm text-muted mt-3">This item may have been removed from the inventory.</p>') : m.type === 'qr' ? qrBody(m) :
       m.type === 'approve-account' ? approveAccountForm(m) :
       m.type === 'edit-profile' ? editProfileForm() : m.type === 'change-password' ? changePasswordBody() :
@@ -2323,7 +2615,7 @@
       '<div role="dialog" aria-modal="true" class="pop w-full ' + (equipmentModal || m.type === 'chat-image' ? 'max-w-5xl' : m.type === 'edit-profile' ? 'max-w-sm' : 'max-w-md') + ' max-h-full overflow-y-auto rounded-2xl bg-card border border-line p-6 shadow-2xl">' + inner + '</div></div>';
     var requestStart = root.querySelector('#f-start');
     var requestEnd = root.querySelector('#f-end');
-    if (m.type === 'request' && requestStart && requestEnd) {
+    if ((m.type === 'request' || m.type === 'walkin') && requestStart && requestEnd) {
       requestStart.addEventListener('change', function () {
         var startDate = requestStart.value || today();
         requestEnd.min = startDate;
@@ -2355,15 +2647,31 @@
     var f = new FormData(form), t = today();
     var equipmentId = f.get('equipmentId'), borrower = String(f.get('borrower') || '').trim();
     var start = f.get('start'), end = f.get('end'), instant = f.get('instant') === 'on';
+    var role = f.get('role') === 'faculty' ? 'faculty' : 'student';
+    var idNumber = String(f.get('idNumber') || '').trim(), course = String(f.get('course') || '').trim();
+    var typedEquipment = String(f.get('equipmentName') || '').trim();
+    if (!equipmentId && typedEquipment) {
+      var matchedEquipment = db.equipment.find(function (e) {
+        return itemStatus(e) === 'available' &&
+          (e.name + ' (' + equipmentTag(e) + ')').toLowerCase() === typedEquipment.toLowerCase();
+      });
+      if (matchedEquipment) equipmentId = matchedEquipment.id;
+    }
     var e = eqById(equipmentId);
     if (!e || itemStatus(e) !== 'available') return formError('That item is not available right now. Pick another one.');
     if (!borrower) return formError("Enter the borrower's name.");
+    if (!idNumber) return formError('Enter the ' + role + ' ID number.');
+    if (!/^[0-9]+$/.test(idNumber)) return formError('The ' + role + ' ID number must contain numbers only.');
+    if (form.dataset.walkinRequest === 'true' && db.accounts.some(function (account) {
+      return String(account.idNumber || '').trim() === idNumber;
+    })) return formError('That ID belongs to a registered user. Use New borrow request instead.');
+    if (!course) return formError(role === 'faculty' ? 'Choose the faculty college.' : 'Choose the student course.');
     if (!start || !end) return formError('Choose both a borrow date and a return date.');
     if (start < t) return formError('The borrow date cannot be in the past.');
     if (end < start) return formError('The return date must be on or after the borrow date.');
     if (diffDays(end, start) > 14) return formError('The maximum borrowing period is 14 days.');
     var ref = loansCol.doc();
-    ref.set({ id: ref.id, equipmentId: e.id, name: e.name, borrower: borrower, start: start, end: end,
+    ref.set({ id: ref.id, equipmentId: e.id, name: e.name, borrower: borrower, borrowerRole: role, borrowerIdNumber: idNumber, borrowerCourse: course, start: start, end: end,
       status: instant ? 'approved' : 'pending', returnedOn: null, updatedAt: Date.now() })
       .then(function () {
         closeModal();
@@ -2787,6 +3095,9 @@
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (ev) {
+    if (!ev.target.closest('#f-item-search, #f-item-list, [data-action="toggle-request-equipment"]')) {
+      closeRequestEquipmentOptions();
+    }
     var el = ev.target.closest('[data-action]');
     if (!el) return;
     var a = el.dataset.action, id = el.dataset.id;
@@ -2794,6 +3105,18 @@
     if (mobileActions && a !== 'user-actions-toggle') mobileActions.open = false;
     switch (a) {
       case 'user-actions-toggle': break;
+      case 'toggle-request-equipment':
+        var equipmentInput = document.getElementById('f-item-search');
+        if (equipmentInput && equipmentInput.getAttribute('aria-expanded') === 'true') {
+          closeRequestEquipmentOptions();
+        } else if (equipmentInput) {
+          equipmentInput.focus();
+          showRequestEquipmentOptions(equipmentInput);
+        }
+        break;
+      case 'select-request-equipment':
+        selectRequestEquipment(id);
+        break;
       case 'nav':
         state.view = el.dataset.view; state.sidebarOpen = false;
         var chatUserId = el.dataset.chatUserId;
@@ -2806,6 +3129,7 @@
         if (state.view === 'history') { state.filter.history = el.dataset.filter || 'all'; state.q.history = ''; }
         if (state.view === 'inventory') { state.filter.inventory = 'all'; state.filter.inventoryCategory = 'all'; state.q.inventory = ''; }
         if (state.view === 'users') { state.filter.usersRole = 'all'; state.filter.usersCourse = 'all'; state.q.users = ''; }
+        if (state.view === 'walkins') state.q.walkins = '';
         if (state.view === 'notifications') markAdminNotificationsRead();
         render(); break;
       case 'select-chat':
@@ -2904,6 +3228,12 @@
         break;
       case 'open-request': openModal({ type: 'request', prefill: id }); break;
       case 'open-add': openModal({ type: 'add' }); break;
+      case 'open-walkin': openModal({ type: 'walkin' }); break;
+      case 'walkin-request':
+        var walkIn = walkInBorrowers().find(function (w) { return w.key === el.dataset.key; });
+        openModal({ type: 'request', borrower: walkIn || null });
+        break;
+      case 'delete-walkin': requestWalkInDeletion(el.dataset.key); break;
       case 'qr': openModal({ type: 'qr', id: id }); break;
       case 'print-qr': window.print(); break;
       case 'open-edit-profile': openModal({ type: 'edit-profile' }); break;
@@ -2925,10 +3255,68 @@
       case 'confirm-yes': var fn = pendingConfirm; closeModal(); if (fn) fn(); break;
     }
   });
+  document.addEventListener('keydown', function (ev) {
+    if (!ev.target || ev.target.id !== 'f-item-search') return;
+    var input = ev.target, list = document.getElementById('f-item-list');
+    if (!list) return;
+    var options = list.querySelectorAll('[data-action="select-request-equipment"]');
+    var active = Number(input.dataset.activeIndex || -1);
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (list.hidden) {
+        showRequestEquipmentOptions(input);
+        options = list.querySelectorAll('[data-action="select-request-equipment"]');
+      }
+      if (!options.length) return;
+      active = ev.key === 'ArrowDown'
+        ? Math.min(active + 1, options.length - 1)
+        : Math.max(active - 1, 0);
+      input.dataset.activeIndex = String(active);
+      options.forEach(function (option, index) {
+        var selected = index === active;
+        option.setAttribute('aria-selected', String(selected));
+        option.classList.toggle('bg-tint', selected);
+      });
+      input.setAttribute('aria-activedescendant', options[active].id);
+      options[active].scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (!list.hidden && active >= 0 && options[active]) {
+        selectRequestEquipment(options[active].dataset.id);
+      }
+      return;
+    }
+    if (ev.key === 'Escape' && !list.hidden) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      closeRequestEquipmentOptions();
+    }
+  });
+  document.addEventListener('focusin', function (ev) {
+    if (ev.target && ev.target.id === 'f-item-search') showRequestEquipmentOptions(ev.target);
+  });
   document.addEventListener('input', function (ev) {
     if (ev.target && ev.target.matches && ev.target.matches('[data-chat-input]')) {
       state.chatDraft = ev.target.value;
       resizeChatInput(ev.target);
+      return;
+    }
+    if (ev.target && ev.target.name === 'idNumber') {
+      var digits = ev.target.value.replace(/[^0-9]/g, '');
+      if (ev.target.value !== digits) ev.target.value = digits;
+      return;
+    }
+    if (ev.target && ev.target.id === 'f-item-search') {
+      var itemId = document.getElementById('f-item');
+      if (!itemId) return;
+      var availNow = db.equipment.filter(function (e) { return itemStatus(e) === 'available'; });
+      var exact = availNow.find(function (e) {
+        return (e.name + ' (' + equipmentTag(e) + ')').toLowerCase() === ev.target.value.trim().toLowerCase();
+      });
+      itemId.value = exact ? exact.id : '';
+      showRequestEquipmentOptions(ev.target);
       return;
     }
     if (ev.target && ev.target.id === 'f-image-zoom') {
@@ -2951,6 +3339,22 @@
     }
     if (ev.target && ev.target.dataset && ev.target.dataset.action === 'inventory-category') {
       state.filter.inventoryCategory = ev.target.value; render(); return;
+    }
+    if (ev.target && ev.target.name === 'role' && ev.target.form &&
+        (ev.target.form.dataset.form === 'walkin' || ev.target.form.dataset.form === 'request')) {
+      applyBorrowerRole(ev.target.form, ev.target.value, '');
+      return;
+    }
+    if (ev.target && ev.target.id === 'f-borrower') {
+      var who = knownBorrowers().find(function (b) { return normName(b.name) === normName(ev.target.value); });
+      var frm = ev.target.form, idField = document.getElementById('f-idno'), courseField = document.getElementById('f-course');
+      if (who && frm && courseField && !courseField.value && who.role) {
+        var roleRadio = frm.querySelector('input[name="role"][value="' + who.role + '"]');
+        if (roleRadio) roleRadio.checked = true;
+        applyBorrowerRole(frm, who.role, who.course);
+      }
+      if (who && idField && !idField.value) idField.value = who.idNumber;
+      return;
     }
     if (ev.target && ev.target.name === 'start') {
       var end = ev.target.form.elements.end;
