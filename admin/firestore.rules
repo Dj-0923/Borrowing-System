@@ -27,6 +27,7 @@ service cloud.firestore {
       let data = request.resource.data;
       let loanPath = /databases/$(database)/documents/loans/$(data.loanId);
       let loan = get(loanPath).data;
+      let loanAfter = getAfter(loanPath).data;
       return hasCompletedAccount()
         && request.auth.uid == accountId
         && data.keys().hasOnly([
@@ -63,6 +64,13 @@ service cloud.firestore {
             && notificationId.matches(
               '^' + data.loanId + '_overdue_[0-9]{4}-[0-9]{2}-[0-9]{2}$'
             ))
+          || (data.type == 'checkout'
+            && loan.status == 'approved'
+            && loan.get('checkedOutAt', null) == null
+            && existsAfter(loanPath)
+            && loanAfter.status == 'approved'
+            && loanAfter.checkedOutAt is int
+            && notificationId == data.loanId + '_checked_out')
         );
     }
 
@@ -71,6 +79,28 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /loans/{loanId} {
+      function checkoutArtifactsMatch() {
+        let chatPath = /databases/$(database)/documents/chats/$(resource.data.borrowerUid);
+        let messagePath = /databases/$(database)/documents/chats/$(resource.data.borrowerUid)/messages/$('checkout_' + loanId);
+        let notificationPath = /databases/$(database)/documents/accounts/$(resource.data.borrowerUid)/notifications/$(loanId + '_checked_out');
+        let account = get(/databases/$(database)/documents/accounts/$(resource.data.borrowerUid)).data;
+        let preferences = account.get('notificationPreferences', {});
+        return existsAfter(chatPath)
+          && existsAfter(messagePath)
+          && getAfter(messagePath).data.loanId == loanId
+          && getAfter(messagePath).data.senderRole == 'system'
+          && getAfter(messagePath).data.text is string
+          && getAfter(chatPath).data.lastMessage == getAfter(messagePath).data.text
+          && getAfter(chatPath).data.lastSenderId == request.auth.uid
+          && getAfter(chatPath).data.lastSenderRole == 'user'
+          && (
+            preferences.get('requestUpdatesEnabled', true) == false
+            || (existsAfter(notificationPath)
+              && getAfter(notificationPath).data.loanId == loanId
+              && getAfter(notificationPath).data.type == 'checkout')
+          );
+      }
+
       allow read: if isAdmin() || hasCompletedAccount();
       allow create: if isAdmin()
         || (hasCompletedAccount()
@@ -121,11 +151,13 @@ service cloud.firestore {
               && request.resource.data.updatedAt is int)
             || (resource.data.status == 'approved'
               && request.resource.data.status == 'approved'
+              && resource.data.get('checkedOutAt', null) == null
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'checkedOutAt', 'updatedAt'
               ])
               && request.resource.data.checkedOutAt is int
-              && request.resource.data.updatedAt is int)
+              && request.resource.data.updatedAt is int
+              && checkoutArtifactsMatch())
             || (resource.data.status == 'approved'
               && resource.data.checkedOutAt is int
               && resource.data.get('returnVerificationStatus', '') in ['', 'rejected']
@@ -339,6 +371,41 @@ service cloud.firestore {
       allow delete: if isAdmin();
 
       match /messages/{messageId} {
+        function validCheckoutSystemMessage() {
+          let data = request.resource.data;
+          let loanPath = /databases/$(database)/documents/loans/$(data.loanId);
+          let loan = get(loanPath).data;
+          let loanAfter = getAfter(loanPath).data;
+          return hasCompletedAccount()
+            && request.auth.uid == userId
+            && data.keys().hasOnly([
+              'senderId', 'senderName', 'senderRole', 'text', 'loanId', 'createdAt'
+            ])
+            && data.keys().hasAll([
+              'senderId', 'senderName', 'senderRole', 'text', 'loanId', 'createdAt'
+            ])
+            && data.senderId == 'system'
+            && data.senderName == 'Lendy'
+            && data.senderRole == 'system'
+            && data.text is string
+            && data.text.size() > 0
+            && data.text.size() <= 2000
+            && data.text.matches(
+              '^The .+ was successfully checked out by .+ on .+[.]$'
+            )
+            && data.loanId is string
+            && messageId == 'checkout_' + data.loanId
+            && data.createdAt == request.time
+            && exists(loanPath)
+            && existsAfter(loanPath)
+            && loan.borrowerUid == request.auth.uid
+            && loan.status == 'approved'
+            && loan.get('checkedOutAt', null) == null
+            && loanAfter.borrowerUid == request.auth.uid
+            && loanAfter.status == 'approved'
+            && loanAfter.checkedOutAt is int;
+        }
+
         function validMessage(senderRole) {
           return request.resource.data.keys().hasOnly([
               'senderId', 'senderName', 'senderRole', 'senderPhoto',
@@ -379,7 +446,7 @@ service cloud.firestore {
             (isAdmin() && validMessage('admin'))
             || (hasCompletedAccount()
               && request.auth.uid == userId
-              && validMessage('user'))
+              && (validMessage('user') || validCheckoutSystemMessage()))
           );
         allow update: if false;
         allow delete: if isAdmin();

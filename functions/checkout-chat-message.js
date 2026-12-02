@@ -22,7 +22,7 @@ function buildCheckoutChatMessage(loan, checkedOutAt) {
     minute: '2-digit',
   }).format(new Date(checkedOutAt));
 
-  return `${borrower} successfully checked out the ${itemName} on ${checkoutDate}.`;
+  return `The ${itemName} was successfully checked out by ${borrower} on ${checkoutDate}.`;
 }
 
 module.exports = { buildCheckoutChatMessage };

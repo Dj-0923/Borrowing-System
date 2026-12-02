@@ -73,7 +73,7 @@ async function verifyCheckoutTrigger() {
     assert.equal(message.senderRole, 'system');
     assert.match(
       message.text,
-      /^Local Test Borrower successfully checked out the Local Test Camera on .+\.$/,
+      /^The Local Test Camera was successfully checked out by Local Test Borrower on .+\.$/,
     );
     const chat = await chatRef.get();
     assert.equal(chat.data()?.lastSenderRole, 'system');

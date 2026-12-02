@@ -456,7 +456,12 @@
           title: l.name + ' was checked out',
           body: borrowerName(l) + ' checked it out ' +
             new Date(l.checkedOutAt).toLocaleString() + '.',
-          action: { label: 'View messages', act: 'nav', view: 'messages' }
+          action: {
+            label: 'View messages',
+            act: 'nav',
+            view: 'messages',
+            chatUserId: l.borrowerUid
+          }
         });
       }
       if (st === 'return_pending') {
@@ -547,11 +552,20 @@
   }
 
   function notificationReceivedTime(timestamp) {
-    if (!timestamp || typeof timestamp.toDate !== 'function') return 'Received just now';
-    return 'Received ' + timestamp.toDate().toLocaleTimeString([], {
+    if (!timestamp || typeof timestamp.toDate !== 'function') {
+      return 'Received date unavailable';
+    }
+    var receivedAt = timestamp.toDate();
+    var date = receivedAt.toLocaleDateString([], {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    });
+    var time = receivedAt.toLocaleTimeString([], {
       hour: 'numeric',
       minute: '2-digit'
     });
+    return 'Received ' + date + ' at ' + time;
   }
 
   /* ---------- ui state ---------- */
@@ -1290,6 +1304,14 @@
             var textContent = messageText
               ? '<p class="text-sm whitespace-pre-wrap break-words">' + esc(messageText) + '</p>'
               : '';
+            var checkoutParts = system
+              ? /^The (.+) was successfully checked out by (.+) on (.+)\.$/.exec(messageText)
+              : null;
+            var checkoutTextContent = checkoutParts
+              ? '<p class="text-sm whitespace-pre-wrap break-words">The <strong>' + esc(checkoutParts[1]) +
+                '</strong> was successfully checked out by <strong>' + esc(checkoutParts[2]) +
+                '</strong> on <strong>' + esc(checkoutParts[3]) + '</strong>.</p>'
+              : textContent;
             var messageContent = '<div class="flex flex-col ' + (mine ? 'items-end' : 'items-start') + ' mb-1">' +
               '<p class="mb-1 px-2 text-[10px] text-muted">' +
               (mine ? 'Admin · ' : esc(selected.name || 'User') + ' · ') + esc(chatTime(message.createdAt)) +
@@ -1299,10 +1321,14 @@
               (!imageContent && !textContent ? '<p class="text-sm text-muted">Image unavailable</p>' : '') +
               '</div></div>';
             if (system) {
-              messageContent = '<div class="flex flex-col items-center mb-1">' +
-                '<p class="mb-1 px-2 text-[10px] text-muted">System · ' + esc(chatTime(message.createdAt)) +
-                '</p><div class="max-w-[85%] rounded-xl bg-tint px-4 py-2.5 text-center text-muted">' +
-                textContent + '</div></div>';
+              messageContent = checkoutParts
+                ? '<div class="flex flex-col items-center mb-1">' +
+                  '<div class="max-w-[85%] rounded-xl bg-emerald-50 px-4 py-2.5 text-center text-emerald-900">' +
+                  checkoutTextContent + '</div></div>'
+                : '<div class="flex flex-col items-center mb-1">' +
+                  '<p class="mb-1 px-2 text-[10px] text-muted">System · ' + esc(chatTime(message.createdAt)) +
+                  '</p><div class="max-w-[85%] rounded-xl bg-tint px-4 py-2.5 text-center text-muted">' +
+                  textContent + '</div></div>';
             }
             return dateDivider + (system
               ? '<div class="flex justify-center">' + messageContent + '</div>'
@@ -1497,16 +1523,21 @@
     else body = '<div class="grid gap-3">' + notes.map(function (n) {
       var act = '';
       if (n.action) act = '<button class="btn btn-ghost btn-sm ml-auto" data-action="' + n.action.act + '"' +
-        (n.action.id ? ' data-id="' + n.action.id + '"' : '') + (n.action.view ? ' data-view="' + n.action.view + '"' : '') + '>' + n.action.label + '</button>';
-      var readStyle = n.read ? 'bg-gray-100 border-gray-200' : 'bg-amber-50 border-amber-300';
+        (n.action.id ? ' data-id="' + n.action.id + '"' : '') +
+        (n.action.view ? ' data-view="' + n.action.view + '"' : '') +
+        (n.action.chatUserId ? ' data-chat-user-id="' + esc(n.action.chatUserId) + '"' : '') +
+        '>' + n.action.label + '</button>';
+      var readStyle = n.read
+        ? 'bg-gray-100 border-gray-200'
+        : 'bg-emerald-50 border-emerald-300';
       var iconStyle = n.read
         ? 'background:#e5e7eb;color:#6b7280'
         : 'background:var(--' + n.tone + '-bg);color:var(--' + n.tone + '-fg)';
       return '<div class="rounded-2xl border shadow-soft p-4 flex items-center gap-4 ' + readStyle + '">' +
         '<span class="shrink-0 w-10 h-10 rounded-xl flex items-center justify-center" style="' + iconStyle + '">' + icon(n.icon, 'w-5 h-5') + '</span>' +
-        '<div class="min-w-0 flex-1"><p class="font-semibold text-[15px] leading-snug ' + (n.read ? 'text-gray-500' : 'text-ink') + '">' + esc(n.title) + '</p>' +
+        '<div class="min-w-0 flex-1"><p class="font-semibold text-[15px] leading-snug ' + (n.read ? 'text-gray-500' : 'text-emerald-900') + '">' + esc(n.title) + '</p>' +
         '<p class="text-sm text-muted mt-0.5">' + esc(n.body) + '</p>' +
-        '<p class="text-xs mt-1 ' + (n.read ? 'text-gray-400' : 'text-amber-800') + '">' + esc(notificationReceivedTime(n.receivedAt)) + '</p></div>' + act + '</div>';
+        '<p class="text-xs mt-1 ' + (n.read ? 'text-gray-400' : 'text-emerald-800') + '">' + esc(notificationReceivedTime(n.receivedAt)) + '</p></div>' + act + '</div>';
     }).join('') + '</div>';
     var error = notificationMetaError
       ? '<div class="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Could not save notification read status: ' +
@@ -2765,6 +2796,12 @@
       case 'user-actions-toggle': break;
       case 'nav':
         state.view = el.dataset.view; state.sidebarOpen = false;
+        var chatUserId = el.dataset.chatUserId;
+        if (state.view === 'messages' && chatUserId &&
+            db.accounts.some(function (account) { return account.id === chatUserId; })) {
+          selectChatUser(chatUserId);
+          break;
+        }
         if (state.view === 'messages' && state.chatUserId) markChatRead(state.chatUserId);
         if (state.view === 'history') { state.filter.history = el.dataset.filter || 'all'; state.q.history = ''; }
         if (state.view === 'inventory') { state.filter.inventory = 'all'; state.filter.inventoryCategory = 'all'; state.q.inventory = ''; }
