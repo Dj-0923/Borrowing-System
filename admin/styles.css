@@ -95,8 +95,16 @@ button:disabled { cursor: not-allowed; }
 }
 .activity-status {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: flex-start;
   min-width: 150px;
+  padding-left: 1rem;
+}
+.history-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 .75rem;
 }
 .pill-icon-only { padding: 4px; }
 .pill-icon { width: 16px; height: 16px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: currentColor; flex-shrink: 0; }
@@ -167,6 +175,11 @@ button:disabled { cursor: not-allowed; }
 
 .user-actions-mobile { position: relative; }
 .chat-actions { visibility: visible; opacity: 1; }
+.chat-message-content { flex: 1; min-width: 0; }
+.chat-message-bubble {
+  width: fit-content;
+  max-width: 55%;
+}
 .user-actions-mobile summary {
   display: flex;
   width: 36px;

@@ -269,7 +269,6 @@
     notificationMetaLoaded = true;
     notificationMetaError = null;
     syncAdminNotifications();
-    if (state.view === 'notifications') markAdminNotificationsRead();
     if (allLoaded()) render();
   }, function (err) {
     notificationMetaLoaded = true;
@@ -407,12 +406,12 @@
     return 'active';
   }
   function userSummary(account) {
-    var mine = loansFor(account), t = today();
+    var mine = loansFor(account);
     return {
       loans: mine,
       itemsOut: mine.filter(function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; }).length,
       totalBorrowed: mine.filter(isCheckout).length,
-      dueSoon: mine.filter(function (l) { return ((l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending') && diffDays(l.end, t) >= 0 && diffDays(l.end, t) <= 2; }).length,
+      overdue: mine.filter(function (l) { return loanStatus(l) === 'overdue'; }).length,
       returned: mine.filter(function (l) { return l.status === 'returned'; }).length,
       currentBorrowed: mine.filter(function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; }).length
     };
@@ -460,15 +459,16 @@
     db.loans.forEach(function (l) {
       var st = loanStatus(l);
       if (typeof l.checkedOutAt === 'number') {
+        var isWalkIn = !l.borrowerUid;
         out.push({
           id: 'loan-checked-out-' + l.id + '-' + l.checkedOutAt,
           sev: 1,
           tone: 'ok',
           icon: 'check',
-          title: l.name + ' was checked out',
+          title: (isWalkIn ? 'Walk-in: ' : '') + l.name + ' was checked out',
           body: borrowerName(l) + ' checked it out ' +
             new Date(l.checkedOutAt).toLocaleString() + '.',
-          action: {
+          action: isWalkIn ? null : {
             label: 'View messages',
             act: 'nav',
             view: 'messages',
@@ -482,7 +482,7 @@
       } else if (st === 'overdue') {
         var n = diffDays(t, l.end);
         out.push({ id: 'loan-overdue-' + l.id + '-' + l.end, sev: 0, tone: 'bad', icon: 'alert', title: l.name + ' is ' + plural(n, 'day') + ' overdue',
-          body: borrowerName(l) + ' was due back ' + fmt(l.end) + '.', action: { label: 'Mark returned', act: 'return', id: l.id } });
+          body: borrowerName(l) + ' was due back ' + fmt(l.end) + '.', action: { label: 'View overdue', act: 'nav', view: 'history', filter: 'overdue' } });
       } else if (st === 'approved') {
         var d = diffDays(l.end, t);
         if (d === 0 || d === 1) {
@@ -510,7 +510,13 @@
       notification.read = Boolean(metadata && metadata.read);
       notification.receivedAt = metadata && metadata.receivedAt;
     });
-    return out.sort(function (a, b) { return a.sev - b.sev; });
+    return out.sort(function (a, b) {
+      var aReceived = a.receivedAt && typeof a.receivedAt.toMillis === 'function'
+        ? a.receivedAt.toMillis() : 0;
+      var bReceived = b.receivedAt && typeof b.receivedAt.toMillis === 'function'
+        ? b.receivedAt.toMillis() : 0;
+      return bReceived - aReceived || a.sev - b.sev;
+    });
   }
 
   function syncAdminNotifications() {
@@ -584,7 +590,7 @@
   var state = {
     view: 'dashboard', lastView: null, lastChartKey: null, chartMode: 'day', chartAnimation: false, sidebarOpen: false, modal: null,
     filter: { inventory: 'all', inventoryCategory: 'all', history: 'all', usersRole: 'all', usersCourse: 'all' }, q: { inventory: '', history: '', users: '', messages: '', walkins: '' },
-    chatUserId: null, chatMessages: [], chatError: null, chatDraft: ''
+    walkInsSort: 'name-asc', chatUserId: null, chatMessages: [], chatError: null, chatDraft: ''
   };
   var activeEquipmentCrop = null;
   var pendingConfirm = null;
@@ -771,7 +777,7 @@
 
   function activityTable(loans) {
     return '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="min-w-[610px] rounded-2xl border border-line bg-card overflow-hidden">' +
-      '<div class="activity-grid px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="text-right">Status</span></div>' +
+      '<div class="activity-grid px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="activity-status">Status</span></div>' +
       loans.map(function (l) {
         return '<div class="activity-grid px-4 py-3.5 text-[13px] border-t border-line">' +
           '<span class="truncate font-medium">' + esc(l.name) + '</span>' + borrowerCell(l) +
@@ -861,7 +867,9 @@
           icon('x', 'w-4 h-4') + (group.length > 1 ? 'Reject all' : 'Reject') + '</button>' +
           '<button class="btn btn-primary" data-action="approve" data-id="' + firstLoan.id + '" ' +
           (!allPending || !allAvailable ? 'disabled title="Every item in this request must be available"' : '') + '>' +
-          icon('check', 'w-4 h-4') + (group.length > 1 ? 'Approve all' : 'Approve') + '</button>' +
+          icon('check', 'w-4 h-4') + (!firstLoan.borrowerUid
+            ? group.length > 1 ? 'Approve all & check out' : 'Approve & check out'
+            : group.length > 1 ? 'Approve all' : 'Approve') + '</button>' +
           '</div></div>';
       }).join('') + '</div>';
     }
@@ -1024,9 +1032,9 @@
 
     var table;
     if (rows.length) {
-      var C = 'grid-cols-[32px_minmax(64px,1fr)_minmax(0,1fr)_44px_32px_40px] sm:grid-cols-[minmax(0,1.3fr)_minmax(64px,1fr)_minmax(0,1fr)_44px_48px_108px] lg:grid-cols-[minmax(0,1.3fr)_80px_minmax(0,1.3fr)_55px_100px_300px] xl:grid-cols-[minmax(0,1.6fr)_110px_minmax(0,1.5fr)_90px_120px_minmax(0,1.6fr)]';
+      var C = 'grid-cols-[32px_minmax(64px,1fr)_minmax(0,1fr)_44px_32px_40px] sm:grid-cols-[minmax(0,1.3fr)_minmax(64px,1fr)_minmax(0,1fr)_44px_48px_48px] lg:grid-cols-[minmax(0,1.3fr)_80px_minmax(0,1.3fr)_55px_100px_56px] xl:grid-cols-[minmax(0,1.6fr)_110px_minmax(0,1.5fr)_90px_120px_56px]';
       table = '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="w-full min-w-0 lg:min-w-[900px] rounded-2xl border border-line bg-card overflow-hidden">' +
-        '<div class="grid ' + C + ' gap-x-1 gap-y-3 sm:gap-x-2 lg:gap-x-3 px-1 sm:px-2 lg:px-4 py-3 bg-head text-[10px] sm:text-[12px] lg:text-[13px] font-bold"><span>User</span><span class="text-center">Role</span><span class="truncate text-center">Course / Department</span><span class="text-center sm:text-left">Items out</span><span class="text-right sm:text-left">Status</span><span class="text-right">Actions</span></div>' +
+        '<div class="grid ' + C + ' gap-x-1 gap-y-3 sm:gap-x-2 lg:gap-x-3 px-1 sm:px-2 lg:px-4 py-3 bg-head text-[10px] sm:text-[12px] lg:text-[13px] font-bold"><span>User</span><span class="text-center">Role</span><span class="truncate text-center">Course / Department</span><span class="text-center sm:text-left">Items out</span><span class="text-right sm:text-left">Status</span><span class="text-center">Actions</span></div>' +
         rows.map(function (a) {
           var st = userStatus(a), summary = userSummary(a);
           var disabled = a.status === 'revoked';
@@ -1042,23 +1050,13 @@
             '<span class="flex flex-col items-center lg:items-start">' +
             '<span class="pill pill-' + st + ' pill-icon-only lg:hidden" role="img" aria-label="' + esc(LABEL[st] || st) + '" title="' + esc(LABEL[st] || st) + '">' + pillIcon(st) + '</span>' +
             '<span class="hidden lg:inline-flex">' + pill(st) + '</span></span>' +
-            '<span class="flex items-center justify-end gap-1 lg:gap-2" data-stop-row>' +
-            '<span class="hidden sm:flex lg:hidden items-center justify-end gap-1">' +
-            '<button class="btn btn-ghost btn-sm btn-icon-only" data-action="reset-user-password" data-id="' + a.id + '" aria-label="Reset password for ' + esc(a.name) + '" title="Reset password">' + icon('key', 'w-3.5 h-3.5') + '</button>' +
-            '<button class="btn ' + (disabled ? 'btn-ghost' : 'btn-danger') + ' btn-sm btn-icon-only" data-action="' + accountAction + '" data-id="' + a.id + '" aria-label="' + accountActionLabel + ' for ' + esc(a.name) + '" title="' + accountActionLabel + '">' + icon(disabled ? 'check' : 'shield', 'w-3.5 h-3.5') + '</button>' +
-            '<button class="btn btn-danger btn-sm btn-icon-only" data-action="delete-user-account" data-id="' + a.id + '" aria-label="Delete account for ' + esc(a.name) + '" title="Delete">' + icon('trash', 'w-3.5 h-3.5') + '</button>' +
-            '</span>' +
-            '<span class="user-actions-desktop hidden lg:flex items-center justify-end gap-2">' +
-            '<button class="btn btn-ghost btn-sm" data-action="reset-user-password" data-id="' + a.id + '">' + icon('key', 'w-3.5 h-3.5') + 'Reset password</button>' +
-            '<button class="btn ' + (disabled ? 'btn-ghost' : 'btn-danger') + ' btn-sm" data-action="' + accountAction + '" data-id="' + a.id + '">' + accountActionLabel + '</button>' +
-            '<button class="btn btn-danger btn-sm" data-action="delete-user-account" data-id="' + a.id + '">' + icon('trash', 'w-3.5 h-3.5') + 'Delete</button>' +
-            '</span>' +
-            '<details class="user-actions-mobile sm:hidden" data-stop-row data-action="user-actions-toggle">' +
+            '<span class="flex items-center justify-center" data-stop-row>' +
+            '<details class="user-actions-mobile user-table-actions" data-stop-row data-action="user-actions-toggle">' +
             '<summary aria-label="Actions for ' + esc(a.name) + '" title="Actions">\u22ee</summary>' +
             '<div class="user-actions-menu">' +
-            '<button data-action="reset-user-password" data-id="' + a.id + '">' + icon('key', 'w-3.5 h-3.5') + 'Reset password</button>' +
+            '<button data-action="reset-user-password" data-id="' + a.id + '">Reset password</button>' +
             '<button data-action="' + accountAction + '" data-id="' + a.id + '">' + accountActionLabel + '</button>' +
-            '<button class="user-actions-delete" data-action="delete-user-account" data-id="' + a.id + '">' + icon('trash', 'w-3.5 h-3.5') + 'Delete</button>' +
+            '<button class="user-actions-delete" data-action="delete-user-account" data-id="' + a.id + '">Delete</button>' +
             '</div></details></span></div>';
         }).join('') + '</div></div>';
     } else if (!accounts.length) {
@@ -1067,7 +1065,7 @@
       table = emptyState('search', 'No matching users', 'Try another search or switch the filters back to All.');
     }
 
-    return pageHeader('Users', 'Everyone who can borrow equipment, by role and course.') +
+    return pageHeader('Users', 'Manage users by role and course.') +
       '<div class="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">' +
       cards.map(function (c) {
         return '<div class="rounded-2xl bg-card border border-line shadow-soft px-5 py-5">' +
@@ -1325,10 +1323,10 @@
                 '</strong> was successfully checked out by <strong>' + esc(checkoutParts[2]) +
                 '</strong> on <strong>' + esc(checkoutParts[3]) + '</strong>.</p>'
               : textContent;
-            var messageContent = '<div class="flex flex-col ' + (mine ? 'items-end' : 'items-start') + ' mb-1">' +
+            var messageContent = '<div class="chat-message-content flex flex-col ' + (mine ? 'items-end' : 'items-start') + ' mb-1">' +
               '<p class="mb-1 px-2 text-[10px] text-muted">' +
               (mine ? 'Admin · ' : esc(selected.name || 'User') + ' · ') + esc(chatTime(message.createdAt)) +
-              '</p><div class="max-w-[85%] rounded-2xl px-4 py-2.5 ' +
+              '</p><div class="chat-message-bubble rounded-2xl px-4 py-2.5 ' +
               (mine ? 'bg-[color:var(--btn-bg)] text-white' : 'bg-tint text-ink') + '">' +
               imageContent + textContent +
               (!imageContent && !textContent ? '<p class="text-sm text-muted">Image unavailable</p>' : '') +
@@ -1385,9 +1383,7 @@
         '</div>';
     }
 
-    return '<div class="md:px-8">' +
-      pageHeader('Messages', 'Private conversations between you and your users.') +
-      '</div>' +
+    return pageHeader('Messages', 'Private conversations with your users.') +
       (chatListError
         ? '<div class="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Could not load conversations: ' +
           esc(chatListError.message || 'Check the Firestore chat read rules for this admin account.') +
@@ -1419,10 +1415,9 @@
     var q = state.q.inventory.trim().toLowerCase(), f = state.filter.inventory;
     var categoryFilter = state.filter.inventoryCategory;
     var all = db.equipment;
-    var counts = { all: all.length, available: 0, reserved: 0, borrowed: 0, maintenance: 0 };
+    var counts = { all: 0, available: 0, reserved: 0, borrowed: 0, maintenance: 0 };
     var categories = [], seenCategories = Object.create(null);
     all.forEach(function (e) {
-      counts[itemStatus(e)]++;
       var category = String(e.category || '').trim(), key = normName(category);
       if (key && !seenCategories[key]) {
         seenCategories[key] = true;
@@ -1433,6 +1428,12 @@
       categoryFilter = 'all';
       state.filter.inventoryCategory = 'all';
     }
+    all.forEach(function (e) {
+      if (categoryFilter === 'all' || normName(e.category) === normName(categoryFilter)) {
+        counts.all++;
+        counts[itemStatus(e)]++;
+      }
+    });
     var rows = all.filter(function (e) {
       return (f === 'all' || itemStatus(e) === f) &&
         (categoryFilter === 'all' || normName(e.category) === normName(categoryFilter)) &&
@@ -1444,7 +1445,7 @@
         return '<option value="' + esc(category) + '"' +
           (normName(category) === normName(categoryFilter) ? ' selected' : '') + '>' + esc(category) + '</option>';
       }).join('') + '</select>';
-    var C = 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)_36px_48px] sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_100px_48px] xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.7fr)]';
+    var C = 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)_36px_80px] sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_100px_80px] xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.5fr)_88px]';
     var table = '';
     if (rows.length) {
       table = '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="w-full min-w-0 xl:min-w-[760px] rounded-2xl border border-line bg-card overflow-hidden">' +
@@ -1452,27 +1453,24 @@
         rows.map(function (e) {
           var st = itemStatus(e), al = activeLoanFor(e.id), sub = '';
           if (al) sub = '<p class="mt-1 text-[11px] ' + (loanStatus(al) === 'overdue' ? 't-bad font-semibold' : 'text-muted') + '">' + esc(borrowerName(al)) + ' · due ' + fmt(al.end) + '</p>';
-          var editBtn = '<button class="btn btn-ghost btn-sm" data-action="edit-equipment" data-id="' + e.id + '">' + icon('pencil', 'w-3.5 h-3.5') + 'Edit</button>';
-          var acts, qrBtn = '<button class="btn btn-ghost btn-sm" data-action="qr" data-id="' + e.id + '" aria-label="Print QR label for ' + esc(e.name) + '">' + icon('qr', 'w-3.5 h-3.5') + '</button>';
-          if (st === 'borrowed') acts = '<button class="btn btn-ghost btn-sm" data-action="return" data-id="' + al.id + '">' + icon('undo', 'w-3.5 h-3.5') + 'Mark returned</button>' +
-            editBtn + qrBtn;
-          else if (st === 'reserved') acts = '<button class="btn btn-ghost btn-sm" data-action="cancel-reservation" data-id="' + al.id + '">' + icon('x', 'w-3.5 h-3.5') + 'Cancel reservation</button>' +
-            editBtn + qrBtn;
-          else if (st === 'available') acts = '<button class="btn btn-ghost btn-sm" data-action="maintenance-on" data-id="' + e.id + '">' + icon('wrench', 'w-3.5 h-3.5') + 'Maintenance</button>' +
-            editBtn + qrBtn + '<button class="btn btn-ghost btn-sm" data-action="delete-item" data-id="' + e.id + '" aria-label="Remove ' + esc(e.name) + '">' + icon('trash', 'w-3.5 h-3.5') + '</button>';
-          else acts = editBtn +
-            '<button class="btn btn-ghost btn-sm" data-action="maintenance-off" data-id="' + e.id + '">Back in service</button>' +
-            qrBtn + '<button class="btn btn-ghost btn-sm" data-action="delete-item" data-id="' + e.id + '" aria-label="Remove ' + esc(e.name) + '">' + icon('trash', 'w-3.5 h-3.5') + '</button>';
+          var actionItems = '<button data-action="edit-equipment" data-id="' + e.id + '">Edit</button>';
+          var qrBtn = '<button class="btn btn-ghost btn-sm btn-icon-only" data-action="qr" data-id="' + e.id + '" aria-label="Print QR label for ' + esc(e.name) + '" title="Print QR label">' + icon('qr', 'w-3.5 h-3.5') + '</button>';
+          if (st === 'borrowed') actionItems = '<button data-action="return" data-id="' + al.id + '">Mark returned</button>' + actionItems;
+          else if (st === 'reserved') actionItems = '<button data-action="cancel-reservation" data-id="' + al.id + '">Cancel reservation</button>' + actionItems;
+          else if (st === 'available') actionItems = '<button data-action="maintenance-on" data-id="' + e.id + '">Maintenance</button>' + actionItems +
+            '<button class="user-actions-delete" data-action="delete-item" data-id="' + e.id + '">Delete</button>';
+          else actionItems += '<button data-action="maintenance-off" data-id="' + e.id + '">Back in service</button>' +
+            '<button class="user-actions-delete" data-action="delete-item" data-id="' + e.id + '">Delete</button>';
           return '<div class="grid ' + C + ' gap-x-1 gap-y-3 sm:gap-x-2 xl:gap-x-3 px-2 sm:px-4 py-3 items-center text-[13px] border-t border-line">' +
             '<span class="flex items-center gap-1 sm:gap-3 min-w-0">' + mediaTile(e, 'w-6 h-6 sm:w-9 sm:h-9') + '<span class="min-w-0"><span class="block font-medium truncate">' + esc(e.name) + '</span><span class="block text-[11px] text-muted truncate">Tag: ' + esc(equipmentTag(e)) + '</span></span></span>' +
             '<span class="text-muted truncate">' + esc(e.category) + '</span>' +
             '<span class="min-w-0 max-w-full w-full flex flex-col items-end xl:items-start"><span class="hidden sm:inline-flex">' + pill(st) + '</span>' +
             '<span class="pill pill-' + st + ' pill-icon-only sm:hidden" role="img" aria-label="' + esc(LABEL[st] || st) + '" title="' + esc(LABEL[st] || st) + '">' + pillIcon(st) + '</span>' + sub + '</span>' +
-            '<span class="flex items-center justify-end gap-2">' +
-            '<span class="hidden xl:flex items-center justify-end gap-2">' + acts + '</span>' +
-            '<details class="user-actions-mobile xl:hidden" data-stop-row data-action="user-actions-toggle">' +
+            '<span class="flex items-center justify-end gap-1 sm:gap-2">' +
+            qrBtn +
+            '<details class="user-actions-mobile" data-stop-row data-action="user-actions-toggle">' +
             '<summary aria-label="Actions for ' + esc(e.name) + '" title="Actions">\u22ee</summary>' +
-            '<div class="user-actions-menu">' + acts + '</div></details></span></div>';
+            '<div class="user-actions-menu">' + actionItems + '</div></details></span></div>';
         }).join('') + '</div></div>';
     } else if (!all.length) {
       table = emptyState('archive', 'Your inventory is empty', 'Add the equipment people can borrow. Everything on the dashboard updates as you go.',
@@ -1504,23 +1502,23 @@
       var ok = f === 'all' || (f === 'active' ? (st === 'approved' || st === 'overdue' || st === 'return_pending') : st === f);
       return ok && (!q || (l.name + ' ' + borrowerName(l) + ' ' + (l.borrowerIdNumber || '')).toLowerCase().indexOf(q) !== -1);
     });
-    var C = 'grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_104px]';
+    var C = 'grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_120px]';
     var table;
     if (rows.length) {
       table = '<div class="overflow-x-auto rounded-2xl shadow-soft"><div class="min-w-[640px] rounded-2xl border border-line bg-card overflow-hidden">' +
-        '<div class="grid ' + C + ' gap-3 px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="text-center">Status</span></div>' +
+        '<div class="grid ' + C + ' gap-3 px-4 py-3 bg-head text-[13px] font-bold"><span>Equipment</span><span>Borrower</span><span>Dates</span><span class="history-status">Status</span></div>' +
         rows.map(function (l) {
           var st = loanStatus(l);
           return '<div class="grid ' + C + ' gap-3 px-4 py-3.5 items-center text-[13px] border-t border-line">' +
             '<span class="truncate font-medium">' + esc(l.name) + '</span>' + borrowerCell(l) +
             '<span class="tnum text-muted">' + loanPeriod(l) + '</span>' +
-            '<span class="text-center">' + pill(st) + '</span></div>';
+            '<span class="history-status">' + pill(st) + '</span></div>';
         }).join('') + '</div></div>';
     } else {
       table = loans.length ? emptyState('search', 'Nothing matches', 'Try another search or clear the filter to see every borrow.')
         : emptyState('scroll', 'No borrowing history yet', 'Every request, approval and return is recorded here.');
     }
-    return pageHeader('Borrowing history', 'Every request, approval and return, newest first.') +
+    return pageHeader('Borrowing history', 'A record of all borrowing activity.') +
       '<div class="mt-8 flex flex-wrap items-center gap-2">' + searchBox('history', 'Search item or borrower') +
       chip('All', counts.all, f === 'all', 'hist-filter', 'all') + chip('Active', counts.active, f === 'active', 'hist-filter', 'active') +
       chip('Pending', counts.pending, f === 'pending', 'hist-filter', 'pending') + chip('Overdue', counts.overdue, f === 'overdue', 'hist-filter', 'overdue') +
@@ -1538,11 +1536,12 @@
       if (n.action) act = '<button class="btn btn-ghost btn-sm ml-auto" data-action="' + n.action.act + '"' +
         (n.action.id ? ' data-id="' + n.action.id + '"' : '') +
         (n.action.view ? ' data-view="' + n.action.view + '"' : '') +
+        (n.action.filter ? ' data-filter="' + n.action.filter + '"' : '') +
         (n.action.chatUserId ? ' data-chat-user-id="' + esc(n.action.chatUserId) + '"' : '') +
         '>' + n.action.label + '</button>';
       var readStyle = n.read
         ? 'bg-gray-100 border-gray-200'
-        : 'bg-emerald-50 border-emerald-300';
+        : 'bg-emerald-100 border-emerald-400';
       var iconStyle = n.read
         ? 'background:#e5e7eb;color:#6b7280'
         : 'background:var(--' + n.tone + '-bg);color:var(--' + n.tone + '-fg)';
@@ -1600,7 +1599,6 @@
     var lastSignIn = currentUser && currentUser.metadata && currentUser.metadata.lastSignInTime
       ? new Date(currentUser.metadata.lastSignInTime).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
       : '\u2014';
-    var recent = db.loans.slice().sort(function (a, b) { return b.updatedAt - a.updatedAt; }).slice(0, 5);
     var qa = function (action, ic, label, view) {
       return '<button class="btn btn-ghost justify-start min-h-[44px]" data-action="' + action + '"' + (view ? ' data-view="' + view + '"' : '') + '>' + icon(ic, 'w-4 h-4') + label + '</button>';
     };
@@ -1649,16 +1647,12 @@
       qa('open-add', 'plus', 'Add equipment') + qa('open-request', 'plus', 'New request') +
       qa('nav', 'messages', 'Open messages', 'messages') + qa('nav', 'bell', 'Notifications', 'notifications') + '</div>');
 
-    var activity = '<section class="mt-5">' + sectionHead('Recent activity', 'Latest borrows and returns') +
-      (recent.length ? activityTable(recent)
-        : emptyState('inbox', 'No activity yet', 'Borrows, returns and requests will show up here as they happen.')) + '</section>';
-
     return pageHeader('Profile', 'View and manage your account details.') +
       '<div class="mt-8 max-w-6xl">' +
       '<div class="flex flex-wrap gap-5 items-start">' +
       '<div class="min-w-0 grid gap-5" style="flex:2 1 460px">' + identity + details + security + '</div>' +
       '<div class="min-w-0 grid gap-5" style="flex:1 1 300px">' + attention + profileWeekChart() + quick + '</div>' +
-      '</div>' + activity + '</div>';
+      '</div></div>';
   }
 
   var VIEWS = { dashboard: viewDashboard, approvals: viewApprovals, 'return-verification': viewReturnVerification, requests: viewRequests, inventory: viewInventory, users: viewUsers, messages: viewMessages, history: viewHistory, walkins: viewWalkIns, notifications: viewNotifications, profile: viewProfile };
@@ -1684,6 +1678,8 @@
       ? { id: a.id, pos: a.selectionStart }
       : (a && a.matches && a.matches('[data-chat-input]'))
         ? { id: a.id, pos: a.selectionStart }
+        : (a && a.id === 'walkins-sort')
+          ? { id: a.id }
         : null;
     var changed = state.lastView !== state.view;
     var chartKey = state.view === 'dashboard'
@@ -1814,10 +1810,12 @@
     var batch = fsdb.batch();
     var updatedAt = Date.now();
     group.forEach(function (loan) {
-      batch.update(loansCol.doc(loan.id), {
+      var update = {
         status: 'approved',
         updatedAt: updatedAt
-      });
+      };
+      if (!loan.borrowerUid) update.checkedOutAt = updatedAt;
+      batch.update(loansCol.doc(loan.id), update);
     });
     batch.commit()
       .then(function () {
@@ -2211,7 +2209,13 @@
       w.loans.push(l);
       if (!w.course && l.borrowerCourse) w.course = l.borrowerCourse;
       if (!w.role && l.borrowerRole) w.role = l.borrowerRole;
-      if (l.start && l.start > w.lastStart) { w.lastStart = l.start; if (!w.docId) w.name = name; }
+      var wasBorrowed = (l.status === 'approved' && l.checkedOutAt != null) ||
+        l.status === 'return_pending' || l.status === 'returned';
+      var borrowedOn = typeof l.checkedOutAt === 'number' ? iso(new Date(l.checkedOutAt)) : l.start;
+      if (wasBorrowed && borrowedOn && borrowedOn > w.lastStart) {
+        w.lastStart = borrowedOn;
+        if (!w.docId) w.name = name;
+      }
     });
     return list;
   }
@@ -2224,7 +2228,7 @@
       return '<option value="' + esc(o.short) + '"' + (o.short === chosen ? ' selected' : '') + '>' + esc(o.full + ' (' + o.short + ')') + '</option>';
     }).join('');
   }
-  function borrowerIdentityFields(p, v) {
+  function borrowerIdentityFields(p, v, maxIdLength) {
     var role = v && v.role === 'faculty' ? 'faculty' : 'student', faculty = role === 'faculty';
     var radios = ['student', 'faculty'].map(function (r) {
       return '<label class="flex items-center gap-2 text-sm"><input type="radio" name="role" value="' + r + '" class="w-4 h-4" style="accent-color:var(--brand)"' +
@@ -2232,7 +2236,7 @@
     }).join('');
     return '<div><span class="lbl">Role</span><div class="flex gap-6 mt-1" role="radiogroup" aria-label="Role">' + radios + '</div></div>' +
       '<div><label class="lbl" for="' + p + 'idno" data-idlabel>' + (faculty ? 'Faculty' : 'Student') + ' ID No.</label>' +
-      '<input id="' + p + 'idno" name="idNumber" type="text" inputmode="numeric" pattern="[0-9]*" class="field" placeholder="e.g. 202100123" maxlength="20" autocomplete="off" value="' + esc(v && v.idNumber || '') + '"></div>' +
+      '<input id="' + p + 'idno" name="idNumber" type="text" inputmode="numeric" pattern="[0-9]*" class="field" placeholder="e.g. 20210012" maxlength="' + (maxIdLength || 20) + '" autocomplete="off" value="' + esc(v && v.idNumber || '') + '"></div>' +
       '<div><label class="lbl" for="' + p + 'course" data-courselabel>' + (faculty ? 'College' : 'Course') + '</label>' +
       '<select id="' + p + 'course" name="course" class="field">' + courseOptionsHtml(role, v && v.course) + '</select></div>';
   }
@@ -2348,7 +2352,19 @@
     var out = function (l) { return (l.status === 'approved' && l.checkedOutAt != null) || l.status === 'return_pending'; };
     var rows = all.filter(function (w) {
       return !q || (w.name + ' ' + w.idNumber + ' ' + w.course).toLowerCase().indexOf(q) !== -1;
-    }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    }).sort(function (a, b) {
+      if (state.walkInsSort === 'last-newest' || state.walkInsSort === 'last-oldest') {
+        var aDate = a.lastStart || '', bDate = b.lastStart || '';
+        if (!aDate && bDate) return 1;
+        if (aDate && !bDate) return -1;
+        var dateOrder = aDate.localeCompare(bDate);
+        if (dateOrder) return state.walkInsSort === 'last-newest' ? -dateOrder : dateOrder;
+      } else {
+        var nameOrder = a.name.localeCompare(b.name);
+        if (nameOrder) return state.walkInsSort === 'name-desc' ? -nameOrder : nameOrder;
+      }
+      return a.name.localeCompare(b.name);
+    });
     var itemsOut = all.reduce(function (n, w) { return n + w.loans.filter(out).length; }, 0);
     var cards = [['Walk-in borrowers', all.length], ['Items out now', itemsOut]];
     var C = 'grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_92px_minmax(0,1.2fr)_72px_80px_100px_150px]';
@@ -2366,6 +2382,7 @@
             '<span class="text-center tnum">' + w.loans.filter(isCheckout).length + '</span>' +
             '<span class="tnum text-muted">' + (w.lastStart ? fmt(w.lastStart) : '\u2014') + '</span>' +
             '<span class="flex justify-end gap-1.5">' +
+            '<button class="btn btn-ghost btn-sm" data-action="walkin-history" data-key="' + esc(w.key) + '">Records</button>' +
             '<button class="btn btn-ghost btn-sm" data-action="delete-walkin" data-key="' + esc(w.key) + '" aria-label="Delete ' + esc(w.name) + ' and borrowing history" title="Delete">' + icon('trash', 'w-3.5 h-3.5') + '</button>' +
             '</span></div>';
         }).join('') + '</div></div>';
@@ -2386,9 +2403,57 @@
           '<span class="block font-display font-medium text-[2.2rem] leading-none tnum text-brand-deep">' + c[1] + '</span>' +
           '<span class="block mt-2.5 text-sm text-muted">' + c[0] + '</span></div>';
       }).join('') + '</div>' +
-      '<div class="mt-6 flex flex-wrap items-center gap-2">' + searchBox('walkins', 'Search name or ID number') + '</div>' +
+      '<div class="mt-6 flex flex-wrap items-center gap-2">' + searchBox('walkins', 'Search name or ID number') +
+      '<label class="sr-only" for="walkins-sort">Sort walk-in borrowers</label>' +
+      '<select id="walkins-sort" data-action="walkins-sort" class="field" style="width:auto;min-width:190px">' +
+      '<option value="name-asc"' + (state.walkInsSort === 'name-asc' ? ' selected' : '') + '>Name: A-Z</option>' +
+      '<option value="name-desc"' + (state.walkInsSort === 'name-desc' ? ' selected' : '') + '>Name: Z-A</option>' +
+      '<option value="last-newest"' + (state.walkInsSort === 'last-newest' ? ' selected' : '') + '>Last borrowed: newest</option>' +
+      '<option value="last-oldest"' + (state.walkInsSort === 'last-oldest' ? ' selected' : '') + '>Last borrowed: oldest</option>' +
+      '</select></div>' +
       '<div class="mt-5">' + table + '</div>' +
       '<p class="mt-3 text-xs text-muted">Showing ' + rows.length + ' of ' + all.length + ' walk-in borrowers</p>';
+  }
+
+  function walkInHistoryBody(m) {
+    var borrower = walkInBorrowers().find(function (w) { return w.key === m.key; });
+    if (!borrower) {
+      return modalHead('Borrowing records unavailable') +
+        '<p class="text-sm text-muted mt-3">This walk-in borrower is no longer available.</p>' +
+        '<div class="mt-6 flex justify-end"><button class="btn btn-ghost" data-action="close-modal">Close</button></div>';
+    }
+    var loans = borrower.loans.slice().sort(function (a, b) {
+      return String(b.start || '').localeCompare(String(a.start || ''));
+    });
+    var history = loans.length
+      ? '<div class="mt-4 rounded-xl border border-line divide-y divide-[color:var(--line)] overflow-hidden">' +
+        loans.map(function (loan) {
+          var status = loan.status === 'approved' && loan.checkedOutAt == null
+            ? 'reserved' : loanStatus(loan);
+          var checkedOutDate = typeof loan.checkedOutAt === 'number'
+            ? iso(new Date(loan.checkedOutAt)) : '';
+          var activity = loan.status === 'returned'
+            ? 'Returned ' + fmt(loan.returnedOn || loan.end)
+            : checkedOutDate
+              ? 'Checked out ' + fmt(checkedOutDate)
+              : loan.status === 'return_pending'
+                ? 'Return awaiting verification'
+                : loan.start && loan.end ? fmt(loan.start) + ' \u2192 ' + fmt(loan.end) : '';
+          return '<div class="p-3">' +
+            '<div class="flex items-center justify-between gap-2"><span class="font-medium text-sm truncate">' +
+            esc(loan.name || 'Item') + '</span>' + pill(status) + '</div>' +
+            (activity ? '<p class="text-xs text-muted mt-1">' + esc(activity) + '</p>' : '') +
+            (loan.start && loan.end ? '<p class="text-xs text-muted mt-1">Borrow period: ' + esc(loanPeriod(loan)) + '</p>' : '') +
+            (loan.status === 'approved' && loan.checkedOutAt != null
+              ? '<button class="btn btn-ghost btn-sm mt-2" data-action="return" data-id="' + esc(loan.id) + '">' +
+                icon('undo', 'w-3.5 h-3.5') + 'Mark returned</button>'
+              : '') +
+            '</div>';
+        }).join('') + '</div>'
+      : emptyState('scroll', 'No borrowing records', 'This walk-in borrower has no item requests yet.');
+    return modalHead('Borrowing records', esc(borrower.name) + (borrower.idNumber ? ' · ' + esc(borrower.idNumber) : '')) +
+      history +
+      '<div class="mt-5 flex justify-end"><button class="btn btn-ghost" data-action="close-modal">Close</button></div>';
   }
 
   function requestForm(m, modalTitle, isWalkIn) {
@@ -2412,7 +2477,7 @@
       '<input id="f-item" type="hidden" name="equipmentId" value="' + esc(prefilledItem ? prefilledItem.id : '') + '">' +
       '<p id="f-item-count" class="text-[11px] text-muted mt-1">' + plural(avail.length, 'item') + ' available</p></div>' +
       '<div><label class="lbl" for="f-borrower">Name</label><input id="f-borrower" name="borrower" class="field" placeholder="Student or faculty name" maxlength="60" autocomplete="off" value="' + esc(pre.name || '') + '"></div>' +
-      borrowerIdentityFields('f-', pre) +
+      borrowerIdentityFields('f-', pre, isWalkIn ? 8 : 20) +
       '<div class="grid grid-cols-2 gap-3">' +
       '<div><label class="lbl" for="f-start">Borrow from</label><input id="f-start" name="start" type="date" class="field" value="' + t + '" min="' + t + '"></div>' +
       '<div><label class="lbl" for="f-end">Return by</label><input id="f-end" name="end" type="date" class="field" value="' + addDays(t, 3) + '" min="' + t + '" max="' + addDays(t, 14) + '"></div></div>' +
@@ -2509,7 +2574,7 @@
     var qrImg = 'https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=' + encodeURIComponent(url);
     return modalHead('QR label', m.justAdded ? e.name + ' was added \u2014 print this and stick it on the item.' : 'Print this and stick it on the item.') +
       '<div class="qr-print mt-4 flex flex-col items-center text-center gap-2 rounded-2xl border border-line p-5">' +
-      '<img src="' + qrImg + '" alt="QR code for ' + esc(e.name) + '" class="w-44 h-44 rounded-lg" width="176" height="176">' +
+      '<img src="' + qrImg + '" alt="QR code for ' + esc(e.name) + '" class="w-56 h-56 rounded-lg" width="224" height="224">' +
       '<p class="font-display font-bold mt-1">' + esc(e.name) + '</p>' +
       '<p class="text-xs text-muted">Tag: ' + esc(equipmentTag(e)) + '</p></div>' +
       '<div class="mt-5 flex flex-wrap justify-end gap-2">' +
@@ -2590,8 +2655,8 @@
         : '<p class="text-sm text-muted mt-2">No borrowing activity yet.</p>') +
       '<p class="text-xs font-bold uppercase tracking-wide text-muted mt-5">Borrowing summary</p>' +
       '<div class="mt-2 grid grid-cols-2 gap-3">' +
-      statCard(s.totalBorrowed, 'Total borrowings', 'ink') + statCard(s.dueSoon, 'Due soon', 'bad-fg') +
-      statCard(s.returned, 'Returned', 'ok-fg') + statCard(s.currentBorrowed, 'Borrowed now', 'warn-fg') +
+      statCard(s.totalBorrowed, 'Total borrowed', 'ink') + statCard(s.overdue, 'Overdue', 'bad-fg') +
+      statCard(s.returned, 'Returned', 'ok-fg') + statCard(s.currentBorrowed, 'Current borrowed', 'warn-fg') +
       '</div></div>';
   }
   function chatImageBody(m) {
@@ -2605,7 +2670,8 @@
     var m = state.modal, root = $('#modal-root');
     if (!m) { root.innerHTML = ''; return; }
     var equipmentModal = m.type === 'add' || m.type === 'edit-equipment';
-    var inner = m.type === 'request' ? requestForm(m) : m.type === 'walkin' ? requestForm(m, 'Add walk-in borrower', true) : m.type === 'add' ? addForm() : m.type === 'edit-equipment' ?
+    var inner = m.type === 'request' ? requestForm(m) : m.type === 'walkin' ? requestForm(m, 'Add walk-in borrower', true) :
+      m.type === 'walkin-history' ? walkInHistoryBody(m) : m.type === 'add' ? addForm() : m.type === 'edit-equipment' ?
       (eqById(m.id) ? addForm(eqById(m.id)) : modalHead('Equipment unavailable') + '<p class="text-sm text-muted mt-3">This item may have been removed from the inventory.</p>') : m.type === 'qr' ? qrBody(m) :
       m.type === 'approve-account' ? approveAccountForm(m) :
       m.type === 'edit-profile' ? editProfileForm() : m.type === 'change-password' ? changePasswordBody() :
@@ -2646,7 +2712,9 @@
   function submitRequest(form) {
     var f = new FormData(form), t = today();
     var equipmentId = f.get('equipmentId'), borrower = String(f.get('borrower') || '').trim();
-    var start = f.get('start'), end = f.get('end'), instant = f.get('instant') === 'on';
+    var start = f.get('start'), end = f.get('end');
+    var instantInput = form.querySelector('input[name="instant"]');
+    var instant = !!instantInput && instantInput.checked;
     var role = f.get('role') === 'faculty' ? 'faculty' : 'student';
     var idNumber = String(f.get('idNumber') || '').trim(), course = String(f.get('course') || '').trim();
     var typedEquipment = String(f.get('equipmentName') || '').trim();
@@ -2662,6 +2730,7 @@
     if (!borrower) return formError("Enter the borrower's name.");
     if (!idNumber) return formError('Enter the ' + role + ' ID number.');
     if (!/^[0-9]+$/.test(idNumber)) return formError('The ' + role + ' ID number must contain numbers only.');
+    if (form.dataset.walkinRequest === 'true' && idNumber.length > 8) return formError('The ' + role + ' ID number must be 8 characters or fewer.');
     if (form.dataset.walkinRequest === 'true' && db.accounts.some(function (account) {
       return String(account.idNumber || '').trim() === idNumber;
     })) return formError('That ID belongs to a registered user. Use New borrow request instead.');
@@ -2671,8 +2740,9 @@
     if (end < start) return formError('The return date must be on or after the borrow date.');
     if (diffDays(end, start) > 14) return formError('The maximum borrowing period is 14 days.');
     var ref = loansCol.doc();
+    var now = Date.now();
     ref.set({ id: ref.id, equipmentId: e.id, name: e.name, borrower: borrower, borrowerRole: role, borrowerIdNumber: idNumber, borrowerCourse: course, start: start, end: end,
-      status: instant ? 'approved' : 'pending', returnedOn: null, updatedAt: Date.now() })
+      status: instant ? 'approved' : 'pending', checkedOutAt: instant ? now : null, returnedOn: null, updatedAt: now })
       .then(function () {
         closeModal();
         toast(instant ? e.name + ' checked out to ' + borrower + '.' : 'Request for ' + e.name + ' sent to the approval queue.');
@@ -3095,6 +3165,10 @@
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (ev) {
+    if (activeUserActionsMenu && !activeUserActionsMenu.contains(ev.target)) {
+      activeUserActionsMenu.open = false;
+      activeUserActionsMenu = null;
+    }
     if (!ev.target.closest('#f-item-search, #f-item-list, [data-action="toggle-request-equipment"]')) {
       closeRequestEquipmentOptions();
     }
@@ -3118,6 +3192,9 @@
         selectRequestEquipment(id);
         break;
       case 'nav':
+        if (state.view === 'notifications' && el.dataset.view !== 'notifications') {
+          markAdminNotificationsRead();
+        }
         state.view = el.dataset.view; state.sidebarOpen = false;
         var chatUserId = el.dataset.chatUserId;
         if (state.view === 'messages' && chatUserId &&
@@ -3130,7 +3207,6 @@
         if (state.view === 'inventory') { state.filter.inventory = 'all'; state.filter.inventoryCategory = 'all'; state.q.inventory = ''; }
         if (state.view === 'users') { state.filter.usersRole = 'all'; state.filter.usersCourse = 'all'; state.q.users = ''; }
         if (state.view === 'walkins') state.q.walkins = '';
-        if (state.view === 'notifications') markAdminNotificationsRead();
         render(); break;
       case 'select-chat':
         selectChatUser(id); break;
@@ -3233,6 +3309,7 @@
         var walkIn = walkInBorrowers().find(function (w) { return w.key === el.dataset.key; });
         openModal({ type: 'request', borrower: walkIn || null });
         break;
+      case 'walkin-history': openModal({ type: 'walkin-history', key: el.dataset.key }); break;
       case 'delete-walkin': requestWalkInDeletion(el.dataset.key); break;
       case 'qr': openModal({ type: 'qr', id: id }); break;
       case 'print-qr': window.print(); break;
@@ -3339,6 +3416,9 @@
     }
     if (ev.target && ev.target.dataset && ev.target.dataset.action === 'inventory-category') {
       state.filter.inventoryCategory = ev.target.value; render(); return;
+    }
+    if (ev.target && ev.target.dataset && ev.target.dataset.action === 'walkins-sort') {
+      state.walkInsSort = ev.target.value; render(); return;
     }
     if (ev.target && ev.target.name === 'role' && ev.target.form &&
         (ev.target.form.dataset.form === 'walkin' || ev.target.form.dataset.form === 'request')) {
