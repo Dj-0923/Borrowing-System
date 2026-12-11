@@ -750,6 +750,27 @@ function fallbackBorrowerIntent(question, equipment) {
 function borrowerProfileField(question) {
   const normalized = question.toLowerCase();
   if (
+    /\bmy\s+(?:first\s+name|fname|given\s+name)\b|\b(?:ano|anong)\s+(?:ang\s+)?(?:first\s+name|fname|given\s+name)\s+ko\b|\b(?:first\s+name|fname|given\s+name)\s+ko\b/.test(
+      normalized,
+    )
+  ) {
+    return "firstName";
+  }
+  if (
+    /\bmy\s+middle\s+name\b|\b(?:ano|anong)\s+(?:ang\s+)?(?:middle\s+name|mname)\s+ko\b|\b(?:middle\s+name|mname)\s+ko\b/.test(
+      normalized,
+    )
+  ) {
+    return "middleName";
+  }
+  if (
+    /\bmy\s+(?:last\s+name|surname|lname)\b|\b(?:ano|anong)\s+(?:ang\s+)?(?:last\s+name|surname|lname)\s+ko\b|\b(?:last\s+name|surname|lname)\s+ko\b/.test(
+      normalized,
+    )
+  ) {
+    return "lastName";
+  }
+  if (
     /\bmy\s+(?:full\s+)?name\b|\bwhat\s+is\s+my\s+name\b|\b(?:ano|anong)\s+(?:ang\s+)?pangalan\s+ko\b|\bpangalan ko\b/.test(
       normalized,
     )
@@ -1013,6 +1034,9 @@ function buildBorrowerProfileAnswer(
 
   const fields = {
     name: ["name", filipino ? "pangalan" : "name"],
+    firstName: ["firstName", "first name"],
+    middleName: ["middleName", "middle name"],
+    lastName: ["lastName", "last name"],
     email: ["email", filipino ? "email" : "email address"],
     role: ["role", "role"],
     idNumber: ["idNumber", "ID number"],
@@ -1026,6 +1050,9 @@ function buildBorrowerProfileAnswer(
     const labels = filipino
       ? {
           name: "Pangalan",
+          firstName: "First name",
+          middleName: "Middle name",
+          lastName: "Last name",
           email: "Email",
           idNumber: "Student ID",
           role: "Role",
@@ -1037,6 +1064,9 @@ function buildBorrowerProfileAnswer(
         }
       : {
           name: "Name",
+          firstName: "First name",
+          middleName: "Middle name",
+          lastName: "Last name",
           email: "Email",
           idNumber: "Student ID",
           role: "Role",
@@ -1049,6 +1079,15 @@ function buildBorrowerProfileAnswer(
     const details = [
       typeof profile.name === "string" && profile.name.trim()
         ? `${labels.name}: ${profile.name.trim()}`
+        : "",
+      typeof profile.firstName === "string" && profile.firstName.trim()
+        ? `${labels.firstName}: ${profile.firstName.trim()}`
+        : "",
+      typeof profile.middleName === "string" && profile.middleName.trim()
+        ? `${labels.middleName}: ${profile.middleName.trim()}`
+        : "",
+      typeof profile.lastName === "string" && profile.lastName.trim()
+        ? `${labels.lastName}: ${profile.lastName.trim()}`
         : "",
       typeof profile.email === "string" && profile.email.trim()
         ? `${labels.email}: ${profile.email.trim()}`

@@ -381,7 +381,21 @@ async function releaseRequestEmailLock(email, requestId) {
 
 async function createAccountRequest(data) {
   const email = normalizedEmail(data && data.email);
-  const name = typeof (data && data.fullName) === "string"
+  const hasSplitName = ["firstName", "middleName", "lastName"].some((key) =>
+    Object.prototype.hasOwnProperty.call(data || {}, key)
+  );
+  const firstName = typeof (data && data.firstName) === "string"
+    ? data.firstName.trim()
+    : "";
+  const middleName = typeof (data && data.middleName) === "string"
+    ? data.middleName.trim()
+    : "";
+  const lastName = typeof (data && data.lastName) === "string"
+    ? data.lastName.trim()
+    : "";
+  const name = hasSplitName
+    ? [firstName, middleName, lastName].filter(Boolean).join(" ")
+    : typeof (data && data.fullName) === "string"
     ? data.fullName.trim()
     : "";
   const role = data && data.role;
@@ -398,7 +412,12 @@ async function createAccountRequest(data) {
   if (!isValidEmail(email)) {
     throw new HttpError(400, "Enter a valid email address.", "invalid-email");
   }
-  if (!name || name.length > 120 || !idNumber || idNumber.length > 80) {
+  if (
+    (hasSplitName &&
+      (!firstName || !lastName || firstName.length > 80 ||
+        middleName.length > 80 || lastName.length > 80)) ||
+    !name || name.length > 120 || !idNumber || idNumber.length > 80
+  ) {
     throw new HttpError(400, "Enter a valid name and ID number.", "invalid-details");
   }
   if (!["student", "faculty"].includes(role) || !college || college.length > 160) {
@@ -469,6 +488,7 @@ async function createAccountRequest(data) {
   const requestData = {
     id: requestId,
     name,
+    ...(hasSplitName ? { firstName, middleName, lastName } : {}),
     email,
     role,
     idNumber,
@@ -783,6 +803,15 @@ async function approveRequest(data) {
         {
           id: user.uid,
           name: String(accountRequest.name || "").trim(),
+          ...(typeof accountRequest.firstName === "string"
+            ? { firstName: accountRequest.firstName.trim() }
+            : {}),
+          ...(typeof accountRequest.middleName === "string"
+            ? { middleName: accountRequest.middleName.trim() }
+            : {}),
+          ...(typeof accountRequest.lastName === "string"
+            ? { lastName: accountRequest.lastName.trim() }
+            : {}),
           email,
           role: accountRequest.role === "faculty" ? "faculty" : "student",
           idNumber: String(accountRequest.idNumber || "").trim(),
@@ -1221,6 +1250,9 @@ const borrowerAssistantGuideTopics = new Set([
 
 const borrowerProfileFields = new Set([
   "name",
+  "firstName",
+  "middleName",
+  "lastName",
   "email",
   "role",
   "idNumber",
@@ -1345,7 +1377,7 @@ async function classifyBorrowerQuestion(question, equipment, activeLoans) {
             "Use how_to_borrow for borrowing instructions. Use unknown for questions that cannot be answered from Lendy's inventory, the signed-in user's own profile/loans, or borrowing steps.",
             "Set category only to an exact value from the backend categories above; otherwise use an empty string. Set itemQuery to a short exact item name, tag, or ID mentioned by the user, or an empty string.",
             "Set answer to a short grounded answer for item_question, and to an empty string for other intents. Set itemIds to an array of matching inventory IDs, or an empty array when item cards are not needed.",
-            "Set profileField to the exact saved user field being asked about: name, email, role, idNumber, college, yearLevel, block, gender, accountStatus, profilePhoto, credentials, or summary. If asked for a detail not present in the profile, use notStored. Use orientation/gender_orientation only to explain that sexual orientation is not stored. Never infer or reveal fields outside the signed-in user's account.",
+            "Set profileField to the exact saved user field being asked about: name, firstName, middleName, lastName, email, role, idNumber, college, yearLevel, block, gender, accountStatus, profilePhoto, credentials, or summary. If asked for a detail not present in the profile, use notStored. Use orientation/gender_orientation only to explain that sexual orientation is not stored. Never infer or reveal fields outside the signed-in user's account.",
             "Question:",
             sanitizeBorrowerQuestion(question),
           ].join("\n"),

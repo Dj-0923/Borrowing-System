@@ -319,10 +319,52 @@ test("profile field phrasing without 'ano ang' / 'my'", () => {
   assert.equal(borrowerProfileField("pangalan ko"), "name");
 });
 
+test("first, middle, and last name questions use their saved profile fields", () => {
+  const personalProfile = {
+    name: "Juan Santos Dela Cruz",
+    firstName: "Juan",
+    middleName: "Santos",
+    lastName: "Dela Cruz",
+  };
+  const cases = [
+    ["ano ang Fname ko?", "firstName", "first name", "Juan"],
+    ["what is my first name?", "firstName", "first name", "Juan"],
+    ["ano ang Mname ko?", "middleName", "middle name", "Santos"],
+    ["ano ang Lname ko?", "lastName", "last name", "Dela Cruz"],
+  ];
+
+  for (const [question, field, label, value] of cases) {
+    const classified = fallbackBorrowerIntent(question, equipment);
+    assert.equal(classified.intent, "my_profile", question);
+    assert.equal(classified.profileField, field, question);
+    const { answer } = buildBorrowerAssistantResponse({
+      ...classified,
+      question,
+      personalProfile,
+      language: "filipino",
+    });
+    assert.equal(
+      answer,
+      `Ang ${label} mo na naka-save sa Lendy profile mo ay ${value}.`,
+      question,
+    );
+  }
+});
+
 test("profile answers remain grounded: missing data is not invented", () => {
   const { answer } = respond("student id ko");
   assert.match(answer, /not listed/i);
   assert.doesNotMatch(answer, /\d{6,}/);
+  const missingMiddleName = buildBorrowerAssistantResponse({
+    intent: "my_profile",
+    profileField: "middleName",
+    personalProfile: { name: "Juan Santos Dela Cruz" },
+    language: "filipino",
+  });
+  assert.equal(
+    missingMiddleName.answer,
+    "Walang naka-save na middle name sa Lendy profile mo.",
+  );
 });
 
 test("regressions: existing intents unchanged", () => {
