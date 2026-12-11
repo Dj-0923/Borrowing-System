@@ -329,6 +329,38 @@ test("pending notification retries recover the matching preference category", ()
   assert.equal(delivered[0].preferenceKey, "returnRemindersEnabled");
 });
 
+test("pending day-based reminder pushes wait until 8 AM Manila time", () => {
+  const pendingNotification = {
+    name: "projects/test/databases/(default)/documents/accounts/borrower-1/notifications/due-today",
+    fields: {
+      id: { stringValue: "due-today" },
+      type: { stringValue: "due_today" },
+      title: { stringValue: "Return due today" },
+      message: { stringValue: "Camera is due today." },
+      loanId: { stringValue: "loan-1" },
+      pushStatus: { stringValue: "pending" },
+      deliverySource: { stringValue: "apps_script" },
+    },
+  };
+  const cases = [
+    ["2026-11-15T16:00:00.000Z", 0],
+    ["2026-11-16T00:00:00.000Z", 1],
+  ];
+
+  for (const [timestamp, expectedCount] of cases) {
+    const { context } = createContext(new Date(timestamp));
+    const delivered = [];
+    context.lendyRunQuery_ = () => [pendingNotification];
+    context.lendyDeliverNotification_ = (_projectId, _path, notification) => {
+      delivered.push(notification);
+    };
+
+    context.lendyRetryPendingNotifications_("test");
+
+    assert.equal(delivered.length, expectedCount, timestamp);
+  }
+});
+
 test("delivery disables a queued notification when its category is off", () => {
   const { context } = createContext();
   const updates = [];

@@ -418,6 +418,12 @@ function lendyRetryPendingNotifications_(projectId) {
   documents.forEach(function (document) {
     var notification = lendyDocumentData_(document);
     if (notification.deliverySource !== "apps_script") return;
+    if (
+      ["due_reminder", "due_today", "overdue"].indexOf(notification.type) !== -1 &&
+      Number(Utilities.formatDate(new Date(), "Asia/Manila", "HH")) < 8
+    ) {
+      return;
+    }
     var path = lendyDocumentPath_(document);
     if (path.length !== 4 || path[0] !== "accounts" || path[2] !== "notifications") return;
 
