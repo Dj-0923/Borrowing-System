@@ -2602,28 +2602,32 @@
     }
     var groups = walkInHistoryGroups({ historySearch: '', historyStatus: 'all' }, borrower);
     var recent = groups.slice(0, 5);
+    var selectedGroup = recent.find(function (group) {
+      return group.key === m.selectedHistoryGroupKey && group.loans.length > 1;
+    });
+    var historyCards = recent.map(function (group) {
+      var firstLoan = group.loans[0];
+      var period = firstLoan.start && firstLoan.end ? loanPeriod(firstLoan) : 'Borrowing activity';
+      var isSelected = selectedGroup && selectedGroup.key === group.key;
+      var items = group.loans.length === 1
+        ? '<div class="mt-3">' + walkInHistoryItemCard(firstLoan) + '</div>'
+        : '<div class="mt-3 flex items-center justify-between gap-3">' +
+          '<span class="text-sm text-muted">' + plural(group.loans.length, 'item') + ' in this transaction</span>' +
+          '<button class="btn btn-ghost btn-sm shrink-0" data-action="walkin-history-see-items" data-key="' +
+          esc(group.key) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '">See items</button></div>';
+      return '<section class="rounded-xl border ' + (isSelected ? 'border-brand' : 'border-line') +
+        ' p-3"><div class="flex flex-wrap items-center justify-between gap-2">' +
+        '<span class="font-medium text-sm">' + esc(period) + '</span>' +
+        '<span class="text-xs text-muted">' + plural(group.loans.length, 'item') + '</span></div>' + items + '</section>';
+    }).join('');
+    var historyContent = selectedGroup
+      ? '<div class="grid gap-4 md:grid-cols-2 items-start">' +
+        '<div class="max-h-[58vh] space-y-3 overflow-y-auto pr-1">' + historyCards + '</div>' +
+        '<div class="max-h-[58vh] overflow-y-auto rounded-xl border border-line p-4">' +
+        walkInHistoryDetailsCard(selectedGroup) + '</div></div>'
+      : '<div class="space-y-3">' + historyCards + '</div>';
     var history = groups.length
-      ? '<div class="mt-4 rounded-xl border border-line divide-y divide-[color:var(--line)] overflow-hidden">' +
-        recent.map(function (group) {
-          var firstLoan = group.loans[0];
-          var period = firstLoan.start && firstLoan.end ? loanPeriod(firstLoan) : 'Borrowing activity';
-          var items = group.loans.map(function (loan) {
-            var status = walkInHistoryStatus(loan);
-            var activity = walkInHistoryActivity(loan);
-            return '<div class="py-2">' +
-              '<div class="min-w-0"><span class="font-medium text-sm">' + esc(loan.name || 'Item') + '</span>' +
-              (activity ? '<p class="text-xs text-muted mt-1">' + esc(activity) + '</p>' : '') + '</div>' +
-              '<div class="mt-2 flex items-center justify-between gap-2">' + pill(status) +
-              (loan.status === 'approved' && loan.checkedOutAt != null
-                ? '<button class="btn btn-ghost btn-sm" data-action="return" data-id="' + esc(loan.id) + '">' +
-                  icon('undo', 'w-3.5 h-3.5') + 'Mark returned</button>'
-                : '') + '</div></div>';
-          }).join('');
-          return '<div class="p-3"><div class="flex flex-wrap items-center justify-between gap-2">' +
-            '<span class="font-medium text-sm">' + esc(period) + '</span>' +
-            '<span class="text-xs text-muted">' + plural(group.loans.length, 'item') + '</span></div>' +
-            '<div class="mt-1 divide-y divide-[color:var(--line)]">' + items + '</div></div>';
-        }).join('') + '</div>'
+      ? '<div class="mt-4">' + historyContent + '</div>'
       : emptyState('scroll', 'No borrowing records', 'This walk-in borrower has no item requests yet.');
     var fullHistory = m.showAllHistory && groups.length
       ? '<div class="mt-5 flex flex-wrap items-end gap-3">' +
@@ -2650,6 +2654,31 @@
               plural(groups.length, 'transaction') + '</button>'
             : '')) +
       '<div class="mt-5 flex justify-end"><button class="btn btn-ghost" data-action="close-modal">Close</button></div>';
+  }
+
+  function walkInHistoryItemCard(loan) {
+    var status = walkInHistoryStatus(loan);
+    var activity = walkInHistoryActivity(loan);
+    return '<div class="flex flex-wrap items-start justify-between gap-3">' +
+      '<div class="min-w-0"><p class="font-medium text-sm">' + esc(loan.name || 'Item') + '</p>' +
+      (activity ? '<p class="text-xs text-muted mt-1">' + esc(activity) + '</p>' : '') + '</div>' +
+      '<div class="flex shrink-0 items-center gap-2">' + pill(status) +
+      (loan.status === 'approved' && loan.checkedOutAt != null
+        ? '<button class="btn btn-ghost btn-sm" data-action="return" data-id="' + esc(loan.id) + '">' +
+          icon('undo', 'w-3.5 h-3.5') + 'Mark returned</button>'
+        : '') + '</div></div>';
+  }
+  function walkInHistoryDetailsCard(group) {
+    var firstLoan = group.loans[0];
+    var period = firstLoan.start && firstLoan.end ? loanPeriod(firstLoan) : 'Borrowing activity';
+    return '<div class="flex items-start justify-between gap-3">' +
+      '<div><h3 class="font-semibold">Items in this transaction</h3>' +
+      '<p class="mt-1 text-xs text-muted">' + esc(period) + ' · ' + plural(group.loans.length, 'item') + '</p></div>' +
+      '<button class="btn btn-ghost btn-sm" data-action="walkin-history-close-items" aria-label="Close item details">Close</button>' +
+      '</div><div class="mt-4 divide-y divide-[color:var(--line)]">' +
+      group.loans.map(function (loan) {
+        return '<div class="py-3 first:pt-0 last:pb-0">' + walkInHistoryItemCard(loan) + '</div>';
+      }).join('') + '</div>';
   }
 
   function requestForm(m, modalTitle, isWalkIn) {
@@ -2885,7 +2914,7 @@
       m.type === 'account' ? accountBody(m) : m.type === 'user-detail' ? userDetailBody(m) :
       m.type === 'chat-image' ? chatImageBody(m) : confirmBody(m);
     root.innerHTML = '<div data-action="backdrop" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4" style="padding-bottom:calc(1rem + env(safe-area-inset-bottom,0px))">' +
-      '<div role="dialog" aria-modal="true" class="pop w-full ' + (equipmentModal || m.type === 'chat-image' ? 'max-w-5xl' : m.type === 'walkin-history' && m.showAllHistory ? 'max-w-5xl max-h-[85vh]' : m.type === 'edit-profile' ? 'max-w-sm' : 'max-w-md') + ' max-h-full overflow-y-auto rounded-2xl bg-card border border-line p-6 shadow-2xl">' + inner + '</div></div>';
+      '<div role="dialog" aria-modal="true" class="pop w-full ' + (equipmentModal || m.type === 'chat-image' ? 'max-w-5xl' : m.type === 'walkin-history' ? 'max-w-5xl max-h-[85vh]' : m.type === 'edit-profile' ? 'max-w-sm' : 'max-w-md') + ' max-h-full overflow-y-auto rounded-2xl bg-card border border-line p-6 shadow-2xl">' + inner + '</div></div>';
     var requestStart = root.querySelector('#f-start');
     var requestEnd = root.querySelector('#f-end');
     if ((m.type === 'request' || m.type === 'walkin') && requestStart && requestEnd) {
@@ -3593,18 +3622,36 @@
         openModal({ type: 'request', borrower: walkIn || null });
         break;
       case 'walkin-history': openModal({ type: 'walkin-history', key: el.dataset.key }); break;
+      case 'walkin-history-see-items':
+        var selectedWalkIn = walkInBorrowers().find(function (w) { return w.key === state.modal.key; });
+        var selectedWalkInGroup = selectedWalkIn && walkInHistoryGroups(
+          { historySearch: '', historyStatus: 'all' }, selectedWalkIn
+        ).find(function (group) { return group.key === el.dataset.key && group.loans.length > 1; });
+        if (selectedWalkInGroup) {
+          state.modal.selectedHistoryGroupKey = selectedWalkInGroup.key;
+          renderModal();
+        }
+        break;
+      case 'walkin-history-close-items':
+        if (state.modal && state.modal.type === 'walkin-history') {
+          state.modal.selectedHistoryGroupKey = null;
+          renderModal();
+        }
+        break;
       case 'walkin-history-view-all':
         if (state.modal && state.modal.type === 'walkin-history') {
           state.modal.showAllHistory = true;
           state.modal.historySearch = '';
           state.modal.historyStatus = 'all';
           state.modal.historyPage = 0;
+          state.modal.selectedHistoryGroupKey = null;
           renderModal();
         }
         break;
       case 'walkin-history-summary':
         if (state.modal && state.modal.type === 'walkin-history') {
           state.modal.showAllHistory = false;
+          state.modal.selectedHistoryGroupKey = null;
           renderModal();
         }
         break;
